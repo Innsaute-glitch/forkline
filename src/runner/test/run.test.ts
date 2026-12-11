@@ -143,6 +143,25 @@ describe('run', () => {
     ]);
   });
 
+  it('never emits the text of an aborted assistant message, and ends in error when it was the only reply', async () => {
+    const aborted = { type: 'assistant', aborted: true, parent_tool_use_id: null, message: { model: MODEL, content: [{ type: 'text', text: 'PARTLY STREAMED' }] } };
+    const f = fake([init(), start(), aborted, ok({ is_error: true, result: 'stream broke', api_error_status: 500 })]);
+    const events = await collect(run(input(), f.fn));
+    expect(events.at(-1)?.type).toBe('error');
+    expect(types(events)).not.toContain('finished');
+    expect(JSON.stringify(events)).not.toContain('PARTLY STREAMED');
+  });
+
+  it('ends a refusal fallback to another model in model-mismatch and never emits the fallback text', async () => {
+    const stop = (stop_reason: string): Msg => ({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_delta', delta: { stop_reason } } });
+    const fallback = { type: 'system', subtype: 'model_refusal_fallback', trigger: 'refusal', direction: 'retry', scope: 'session', original_model: MODEL, fallback_model: 'claude-opus-4-8', api_refusal_category: 'cryptanalysis', request_id: null };
+    const f = fake([init(), start(), stop('refusal'), start(), stop('refusal'), fallback, start('claude-opus-4-8'), text('FALLBACK REPLY'), ok()]);
+    const events = await collect(run(input(), f.fn));
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { code: 'model-mismatch' } });
+    expect(types(events)).not.toContain('finished');
+    expect(JSON.stringify(events)).not.toContain('FALLBACK REPLY');
+  });
+
   it('ends with no terminal event when the signal aborts, and stops the subprocess', async () => {
     const controller = new AbortController();
     const f = fake([init(), start(), text('a'), never, ok()]);
