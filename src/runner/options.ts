@@ -2,7 +2,8 @@
 import type { Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.js';
 import { toContent } from '../transcript/index.js';
-import type { HistoryItem, RoutePlan, TranslatedRequest } from '../types.js';
+import { CLAUDE_ENV } from '../constants.js';
+import type { RoutePlan, TranslatedRequest } from '../types.js';
 import { buildSubprocessEnv } from './env.js';
 
 /**
@@ -44,6 +45,12 @@ export function buildQueryOptions(
     case 'D':
       options.resume = requireResume(plan);
       break;
+    case 'E':
+      // The live message is the seeded session's last, unanswered entry: Claude Code runs it as the
+      // turn. Only for E: on a rebuilt chat ending without a reply it would start a turn of its own.
+      options.resume = requireResume(plan);
+      options.env = { ...options.env, [CLAUDE_ENV.resumeInterruptedTurn]: '1' };
+      break;
     case 'C':
       options.resume = requireResume(plan);
       options.sessionId = plan.sessionId;
@@ -59,9 +66,13 @@ function requireResume(plan: RoutePlan): string {
   return plan.resume;
 }
 
-/** A string for text, or a one-message iterable when the content is an array (images). */
-export function buildPrompt(livePrompt: HistoryItem): string | AsyncIterable<SDKUserMessage> {
-  const content = toContent(livePrompt.content);
+/**
+ * Case E: an input stream that yields nothing and ends at once (the live message is in the store).
+ * Otherwise a string for text, or a one-message iterable when the content is an array (images).
+ */
+export function buildPrompt(translated: TranslatedRequest, plan: RoutePlan): string | AsyncIterable<SDKUserMessage> {
+  if (plan.case === 'E') return (async function* nothing(): AsyncGenerator<SDKUserMessage> {})();
+  const content = toContent(translated.livePrompt.content);
   if (typeof content === 'string') return content;
   return (async function* oneMessage(): AsyncGenerator<SDKUserMessage> {
     yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };

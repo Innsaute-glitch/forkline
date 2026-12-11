@@ -78,6 +78,8 @@ export const CLAUDE_ENV = {
   disableRefusalRetry: 'CLAUDE_CODE_DISABLE_REFUSAL_RETRY',
   /** No session-title side requests on a first message. */
   disableTerminalTitle: 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
+  /** Case E: Claude Code runs the seeded, unanswered last user entry as the turn. */
+  resumeInterruptedTurn: 'CLAUDE_CODE_RESUME_INTERRUPTED_TURN',
 } as const;
 
 /** Copied from the parent process into the Claude Code environment when present. */

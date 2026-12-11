@@ -47,6 +47,8 @@ const fileSchema = z
     thinkingDisplay: z.enum(['summarized', 'omitted']).default('summarized'),
     defaultEffort: effort.default('medium'),
     adjustments: z.enum(['report', 'reject']).default('report'),
+    /** "seeded": a first message is seeded like a rebuilt chat (case E). "plain": case A, the fallback. */
+    firstMessage: z.enum(['seeded', 'plain']).default('seeded'),
     retention: z
       .strictObject({
         forkTtlMinutes: positiveInt.default(60),

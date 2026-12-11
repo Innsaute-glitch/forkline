@@ -115,7 +115,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     // Until the model starts replying only the absolute deadline applies; then the idle timer.
     arm(config.timeouts.deadlineMs, 'deadline');
     query = queryFn({
-      prompt: buildPrompt(translated.livePrompt),
+      prompt: buildPrompt(translated, plan),
       options: buildQueryOptions(translated, plan, config, abort),
     });
 

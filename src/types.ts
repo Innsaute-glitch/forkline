@@ -99,11 +99,11 @@ export interface ErrorBody {
 
 // ---- Router ----
 
-export type RouteCase = 'A' | 'B' | 'C' | 'D';
+export type RouteCase = 'A' | 'B' | 'C' | 'D' | 'E';
 
 export interface RoutePlan {
   case: RouteCase;
-  /** Session the transcript lands in: seeded id for D, new id for A. B and C are unused (docs/task-5-store-design.md). */
+  /** Session the transcript lands in: seeded id for D and E, new id for A. B and C are unused (docs/task-5-store-design.md). */
   sessionId: string;
   sessionStore: SessionStore;
   /** SDK `resume`. Unset for A. */

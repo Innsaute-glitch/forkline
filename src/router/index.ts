@@ -1,11 +1,15 @@
-// Router: case A when history is empty, otherwise case D. Forkline keeps no sessions.
+// Router. Forkline keeps no sessions: every run gets a fresh in-memory store.
+// - D: the history holds a user or assistant message. Rebuilt, then seeded.
+// - E: firstMessage "seeded" and no user or assistant message in history (a first message, maybe
+//   with system entries after it). Seeded, with the live message as the last entry.
+// - A: firstMessage "plain" and an empty history. Nothing seeded; the fallback.
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { release, type } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { Config } from '../config.js';
 import type { Logger } from '../logger.js';
-import { buildEntries, buildSeedEntries, type SeedFacts } from '../transcript/index.js';
+import { buildEntries, buildLiveEntry, buildSeedEntries, type SeedFacts } from '../transcript/index.js';
 import type { RoutePlan, Router, TranslatedRequest } from '../types.js';
 import { MemorySessionStore } from './memory-store.js';
 
@@ -55,9 +59,11 @@ export function createRouter(config: Config, _log: Logger): Router {
     async route(translated: TranslatedRequest): Promise<RoutePlan> {
       const sessionId = randomUUID();
       const sessionStore = new MemorySessionStore();
-      if (translated.history.length === 0) {
+      const firstMessage = !translated.history.some((item) => item.role !== 'system');
+      if (config.firstMessage === 'plain' && translated.history.length === 0) {
         return { case: 'A', sessionId, sessionStore, lockKey: null };
       }
+      const caseE = config.firstMessage === 'seeded' && firstMessage;
       const ctx = {
         sessionId,
         model: translated.claudeModel,
@@ -70,8 +76,9 @@ export function createRouter(config: Config, _log: Logger): Router {
         seedFacts(config, translated.claudeModel),
         ctx,
       );
-      await sessionStore.append({ projectKey: PROJECT_KEY, sessionId }, [...entries, ...seeds]);
-      return { case: 'D', sessionId, sessionStore, resume: sessionId, lockKey: null };
+      const live = caseE ? [buildLiveEntry(seeds.at(-1)?.uuid ?? null, translated.livePrompt, ctx)] : [];
+      await sessionStore.append({ projectKey: PROJECT_KEY, sessionId }, [...entries, ...seeds, ...live]);
+      return { case: caseE ? 'E' : 'D', sessionId, sessionStore, resume: sessionId, lockKey: null };
     },
     async record() {},
     close() {},

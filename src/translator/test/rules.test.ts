@@ -33,7 +33,7 @@ describe('message content', () => {
       ]),
     );
     expect(value.systemPrompt[1]).toBe('Be brief.');
-    expect(value.adjustments).toEqual(['system-header-added']);
+    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
   });
 
   it('joins text parts of an assistant message in history', () => {
@@ -81,13 +81,21 @@ describe('message content', () => {
     const value = ok(base({}, [{ role: 'system', content: '' }, { role: 'system', content: '  ' }, user('Hi'), { role: 'system', content: '' }]));
     expect(value.systemPrompt.slice(1)).toEqual(['', '  ']);
     expect(value.history).toEqual([{ role: 'system', content: '' }]);
-    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added', 'system-position-changed', 'trailing-system-moved']);
+    // A first message, so case E: the trailing system entry lands right after it, unmoved.
+    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added', 'trailing-system-moved']);
   });
 
-  it('reports environment-block-replaced only when there is history', () => {
-    expect(ok(base({}, [user('Hi')])).adjustments).not.toContain('environment-block-replaced');
-    expect(ok(base({}, [user(' '), user('Hi')])).adjustments).not.toContain('environment-block-replaced');
+  it('reports environment-block-replaced on every request when firstMessage is "seeded"', () => {
+    expect(ok(base({}, [user('Hi')])).adjustments).toContain('environment-block-replaced');
+    expect(ok(base({}, [user(' '), user('Hi')])).adjustments).toContain('environment-block-replaced');
     expect(ok(base({}, [{ role: 'assistant', content: 'A' }, user('Hi')])).adjustments).toContain('environment-block-replaced');
+  });
+
+  it('reports environment-block-replaced only when there is history when firstMessage is "plain"', () => {
+    const plain = { ...goldenConfig(), firstMessage: 'plain' as const };
+    expect(ok(base({}, [user('Hi')]), plain).adjustments).not.toContain('environment-block-replaced');
+    expect(ok(base({}, [user(' '), user('Hi')]), plain).adjustments).not.toContain('environment-block-replaced');
+    expect(ok(base({}, [{ role: 'assistant', content: 'A' }, user('Hi')]), plain).adjustments).toContain('environment-block-replaced');
   });
 
   describe('continue-nudge-as-user', () => {
@@ -149,8 +157,19 @@ describe('message content', () => {
       expect(ok(base({}, [a('G'), user('U1'), a('A1'), user('U2'), s('Lore')])).adjustments).not.toContain(flag);
     });
 
-    it('fires when no user message comes before the system message', () => {
-      expect(ok(base({}, [user('U1'), s('Lore')])).adjustments).toContain(flag);
+    it('fires when no user message comes before the system message, with firstMessage "plain"', () => {
+      const plain = { ...goldenConfig(), firstMessage: 'plain' as const };
+      expect(ok(base({}, [user('U1'), s('Lore')]), plain).adjustments).toContain(flag);
+    });
+
+    it('does not fire for that rule on a seeded first message (case E): the entry lands right after it', () => {
+      expect(ok(base({}, [user('U1'), s('Lore')])).adjustments).not.toContain(flag);
+      expect(ok(base({}, [s('Rules'), user('U1'), s('Lore'), s('More')])).adjustments).not.toContain(flag);
+    });
+
+    it('still fires for that rule on a seeded chat whose history has a user or assistant message', () => {
+      // A dropped blank user message leaves the system entry first in a history that has a reply.
+      expect(ok(base({}, [user(' '), s('Lore'), { role: 'assistant', content: 'Greeting' }, user('U1')])).adjustments).toContain(flag);
     });
 
     it('fires for any history system message on a model that folds them', () => {
@@ -335,7 +354,7 @@ describe('top-level fields', () => {
         response_format: null,
       }),
     );
-    expect(value.adjustments).toEqual(['system-header-added']);
+    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
     expect(value.params).toEqual({
       stream: false,
       effort: 'medium',
@@ -357,6 +376,7 @@ describe('top-level fields', () => {
     );
     expect(value.adjustments).toEqual(
       [
+        'environment-block-replaced',
         'system-header-added',
         'user-ignored',
         'seed-ignored',
@@ -375,7 +395,7 @@ describe('top-level fields', () => {
   });
 
   it('n: 1 is fine, anything else is 400', () => {
-    expect(ok(base({ n: 1 })).adjustments).toEqual(['system-header-added']);
+    expect(ok(base({ n: 1 })).adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
     expect(bad(base({ n: 2 })).status).toBe(400);
     expect(bad(base({ n: 0 })).status).toBe(400);
     expect(bad(base({ n: '1' })).status).toBe(400);
@@ -397,7 +417,7 @@ describe('model', () => {
     const value = ok(base({ model: 'claude-haiku-5-5' }));
     expect(value.claudeModel).toBe('claude-haiku-5-5');
     expect(value.responseModel).toBe('claude-haiku-5-5');
-    expect(value.adjustments).toEqual(['system-header-added']);
+    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
   });
 
   it('defaults unknown, "none", empty and missing models', () => {
@@ -468,7 +488,7 @@ describe('reasoning_effort', () => {
   it.each(['low', 'medium', 'high', 'xhigh', 'max'])('passes %s on', (level) => {
     const value = ok(base({ reasoning_effort: level }));
     expect(value.params.effort).toBe(level);
-    expect(value.adjustments).toEqual(['system-header-added']);
+    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
   });
 
   it.each(['minimal', 'none'])('maps %s to low with effort-mapped', (level) => {
@@ -518,7 +538,7 @@ describe('stop and stream_options', () => {
 
   it('does not report stream_options, stop or n as ignored', () => {
     const value = ok(base({ stream_options: { include_usage: false }, stop: 'x', n: 1 }));
-    expect(value.adjustments).toEqual(['system-header-added']);
+    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
   });
 });
 

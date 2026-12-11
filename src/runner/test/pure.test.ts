@@ -76,6 +76,19 @@ describe('buildQueryOptions', () => {
     expect(d.forkSession).toBeUndefined();
     const c = build(plan({ case: 'C', sessionId: 'new', resume: 'src', forkSession: true, resumeSessionAt: 'cut' }));
     expect(c).toMatchObject({ resume: 'src', sessionId: 'new', forkSession: true, resumeSessionAt: 'cut' });
+    const e = build(plan({ case: 'E', resume: 's1' }));
+    expect(e.resume).toBe('s1');
+    expect(e.sessionId).toBeUndefined();
+  });
+
+  it('sets the interrupted-turn variable for case E only, on top of the allow-list', () => {
+    const name = 'CLAUDE_CODE_RESUME_INTERRUPTED_TURN';
+    const e = buildQueryOptions(translated(), plan({ case: 'E', resume: 's1' }), goldenConfig(), abort, { PATH: '/bin', FORKLINE_X: 'x' });
+    expect(e.env?.[name]).toBe('1');
+    expect(e.env?.PATH).toBe('/bin');
+    expect(Object.keys(e.env ?? {}).some((k) => k.startsWith('FORKLINE_'))).toBe(false);
+    expect(build(plan({ case: 'A' })).env?.[name]).toBeUndefined();
+    expect(build(plan({ case: 'D', resume: 's1' })).env?.[name]).toBeUndefined();
   });
 
   it('sets the fixed options and never fallbackModel', () => {
@@ -99,17 +112,28 @@ describe('buildQueryOptions', () => {
 
   it('throws when a resuming case has no resume id', () => {
     expect(() => build(plan({ case: 'D' }))).toThrow();
+    expect(() => build(plan({ case: 'E' }))).toThrow();
   });
 
   it('uses a string prompt for text and a one-message iterable for array content', async () => {
-    expect(buildPrompt({ role: 'user', content: 'hi' })).toBe('hi');
-    const prompt = buildPrompt({ role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'image_url', image_url: { url: 'data:image/gif;base64,QQ==' } }] });
+    const live = (content: TranslatedRequest['livePrompt']['content']) => ({ ...translated(), livePrompt: { role: 'user' as const, content } });
+    const d = plan({ case: 'D', resume: 's1' });
+    expect(buildPrompt(live('hi'), d)).toBe('hi');
+    const prompt = buildPrompt(live([{ type: 'text', text: 'a' }, { type: 'image_url', image_url: { url: 'data:image/gif;base64,QQ==' } }]), d);
     const messages = [];
     for await (const m of prompt as AsyncIterable<unknown>) messages.push(m);
     expect(messages).toEqual([{
       type: 'user', parent_tool_use_id: null,
       message: { role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'image', source: { type: 'base64', media_type: 'image/gif', data: 'QQ==' } }] },
     }]);
+  });
+
+  it('sends case E an input stream that yields nothing and ends at once', async () => {
+    const prompt = buildPrompt(translated(), plan({ case: 'E', resume: 's1' }));
+    expect(typeof prompt).not.toBe('string');
+    const messages = [];
+    for await (const m of prompt as AsyncIterable<unknown>) messages.push(m);
+    expect(messages).toEqual([]);
   });
 
   it('builds options for every golden case through the router', async () => {

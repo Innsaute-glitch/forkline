@@ -77,9 +77,9 @@ describe('adjustments: "reject"', () => {
     ],
   });
 
-  it('allows a request whose only adjustment is system-header-added', () => {
+  it('allows a request whose only adjustments are exempt ones (system-header-added, environment-block-replaced)', () => {
     const result = translate(clean(), rejectConfig());
-    expect(result.ok && result.value.adjustments).toEqual([ADJUSTMENT.systemHeaderAdded]);
+    expect(result.ok && result.value.adjustments).toEqual([ADJUSTMENT.environmentBlockReplaced, ADJUSTMENT.systemHeaderAdded]);
   });
 
   it('rejects every fixture that needs other adjustments, with adjustment-rejected 400', () => {

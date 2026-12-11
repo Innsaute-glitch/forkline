@@ -136,7 +136,7 @@ export async function captureRequest(
   queryOptions.env = env;
   if (options.verbatim === false) queryOptions.verbatimPrompts = false;
 
-  const q = query({ prompt: buildPrompt(translated.livePrompt), options: queryOptions });
+  const q = query({ prompt: buildPrompt(translated, plan), options: queryOptions });
   const drain = (async (): Promise<void> => {
     try {
       for await (const message of q as AsyncIterable<SDKMessage>) void message;

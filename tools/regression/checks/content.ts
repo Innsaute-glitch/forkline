@@ -47,7 +47,7 @@ export const check9: Check = {
   async run(ctx) {
     const lines: string[] = [];
     for (const command of COMMANDS) {
-      // New session (case A).
+      // New session: case E with firstMessage "seeded", case A with "plain".
       const fresh = translateChat(ctx, [system('Reply in at most one short sentence.'), user(command)]);
       const freshCap = await captureRequest(fresh, await routerFor(ctx, ctx.captureConfig).route(fresh), ctx.captureConfig);
       checkLastUser('new session', command, freshCap.body, ctx);
@@ -111,9 +111,9 @@ interface Baseline {
   recordedAt: string;
   model: string;
   /** Total prompt tokens (input + cache read + cache write) for the fixed prompt, under setup-token. */
-  tokens: { caseA: number; rebuilt: number };
+  tokens: { firstMessage: number; rebuilt: number };
   /** What a throwaway local server saw, normalized. */
-  text: { caseA: Snapshot; rebuilt: Snapshot };
+  text: { firstMessage: Snapshot; rebuilt: Snapshot };
 }
 
 export const BASELINE_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'baseline.json');
@@ -151,35 +151,35 @@ export function makeCheck11(options: { recordBaseline: boolean }): Check {
     title: 'injected text unchanged: total input tokens on a fixed prompt, and the system blocks, against the recorded baseline',
     cost: 'Haiku x2, tiny prompts',
     async run(ctx) {
-      const caseAT = translateChat(ctx, [system('Reply with one word.'), user('Say ok.')]);
+      const firstT = translateChat(ctx, [system('Reply with one word.'), user('Say ok.')]);
       const rebuiltT = translateChat(ctx, [system('Reply with one word.'), user('Hello.'), assistant('Hi.'), user('Say ok.')]);
 
-      const capA = await captureRequest(caseAT, await routerFor(ctx, ctx.captureConfig).route(caseAT), ctx.captureConfig);
+      const capFirst = await captureRequest(firstT, await routerFor(ctx, ctx.captureConfig).route(firstT), ctx.captureConfig);
       const capR = await captureRequest(rebuiltT, await routerFor(ctx, ctx.captureConfig).route(rebuiltT), ctx.captureConfig);
-      const textNow = { caseA: normalize(ctx, capA.body), rebuilt: normalize(ctx, capR.body) };
+      const textNow = { firstMessage: normalize(ctx, capFirst.body), rebuilt: normalize(ctx, capR.body) };
       for (const [name, snap] of Object.entries(textNow)) {
         const everything = [...snap.system, ...snap.messages.map((m) => m.text)].join('\n');
         assert(!EMAIL.test(everything), `${name}: an email address is in the request (the email reminder is back)`);
       }
 
-      const a = await chat(ctx, caseAT);
+      const a = await chat(ctx, firstT);
       mustReply('case A', a);
       const r = await chat(ctx, rebuiltT);
       mustReply('rebuilt', r);
-      const tokens = { caseA: a.totalInput, rebuilt: r.totalInput };
+      const tokens = { firstMessage: a.totalInput, rebuilt: r.totalInput };
 
       if (options.recordBaseline || !existsSync(BASELINE_PATH)) {
         const baseline: Baseline = {
-          sdk: SDK_VERSION, recordedAt: new Date().toISOString(), model: caseAT.claudeModel, tokens, text: textNow,
+          sdk: SDK_VERSION, recordedAt: new Date().toISOString(), model: firstT.claudeModel, tokens, text: textNow,
         };
         writeFileSync(BASELINE_PATH, `${JSON.stringify(baseline, null, 2)}\n`);
-        return `baseline recorded on SDK ${SDK_VERSION}: case A ${tokens.caseA} tokens, rebuilt ${tokens.rebuilt} tokens`;
+        return `baseline recorded on SDK ${SDK_VERSION}: first message ${tokens.firstMessage} tokens, rebuilt ${tokens.rebuilt} tokens`;
       }
 
       const baseline = JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) as Baseline;
       const problems: string[] = [];
       const shift = expected(ctx, 0, 1000);
-      for (const key of ['caseA', 'rebuilt'] as const) {
+      for (const key of ['firstMessage', 'rebuilt'] as const) {
         const delta = tokens[key] - baseline.tokens[key] + shift;
         if (delta > TOKEN_TOLERANCE) problems.push(`${key}: ${tokens[key]} tokens against a baseline of ${baseline.tokens[key]} (grew by ${delta})`);
         else if (delta < -TOKEN_TOLERANCE) problems.push(`${key}: ${tokens[key]} tokens against a baseline of ${baseline.tokens[key]} (shrank by ${-delta}; injected text changed)`);
@@ -187,7 +187,7 @@ export function makeCheck11(options: { recordBaseline: boolean }): Check {
         if (diff) problems.push(diff);
       }
       assert(problems.length === 0, `injected text changed since the ${baseline.sdk} baseline (now SDK ${SDK_VERSION}): ${problems.join(' | ')}`);
-      return `case A ${tokens.caseA} (baseline ${baseline.tokens.caseA}), rebuilt ${tokens.rebuilt} (baseline ${baseline.tokens.rebuilt}); system text identical to the ${baseline.sdk} baseline`;
+      return `first message ${tokens.firstMessage} (baseline ${baseline.tokens.firstMessage}), rebuilt ${tokens.rebuilt} (baseline ${baseline.tokens.rebuilt}); system text identical to the ${baseline.sdk} baseline`;
     },
   };
 }

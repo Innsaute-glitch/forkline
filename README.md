@@ -78,11 +78,11 @@ Claude Code adds its own text to every session. On Claude Code 2.1.345 with a `s
 |---|---|---|
 | A billing metadata line | First system block | Stays |
 | `You are a Claude agent, built on Anthropic's Claude Agent SDK.` | Second system block | Stays |
-| Environment details: folder, OS, shell | After the latest user message | Replaced on rebuilt chats |
-| Model name and knowledge cutoff | After the latest user message | Replaced on rebuilt chats |
-| Today's date | After the latest user message | Replaced on rebuilt chats |
+| Environment details: folder, OS, shell | After the latest user message | Replaced |
+| Model name and knowledge cutoff | After the latest user message | Replaced |
+| Today's date | After the latest user message | Replaced |
 
-The environment text lands right after the latest message, where it can distract the model. Forkline adds Claude Code's own `environment`, `model` and `date` entries to the rebuilt transcript with a zero-width character as their text. Claude Code compares the data in those entries, finds nothing to add, and sends the replacement. That saves about 360 tokens per request and leaves your latest message as the last thing the model reads, apart from any system messages your client put there.
+The environment text lands right after the latest message, where it can distract the model. Forkline adds Claude Code's own `environment`, `model` and `date` entries to the transcript of every request with a zero-width character as their text. A first message is seeded too: Forkline stores it as the transcript's last, unanswered entry, and Claude Code runs it as the turn (`firstMessage: "seeded"`, the default). Claude Code compares the data in those entries, finds nothing to add, and sends the replacement. That saves about 360 tokens per request and leaves your latest message as the last thing the model reads, apart from any system messages your client put there.
 
 As a result the model doesn't know the date, its working folder, or its exact model name. If your prompt needs the date, have your client supply it.
 
@@ -139,6 +139,7 @@ Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json`
 | `thinkingDisplay` | `summarized` or `omitted` |
 | `defaultEffort` | Used when the client sends no `reasoning_effort` |
 | `adjustments` | `report` or `reject` |
+| `firstMessage` | `seeded` (default) or `plain`. `plain` sends a chat's first message the old way: it keeps Claude Code's environment text. It's a fallback in case an engine update breaks the seeded route |
 | `concurrency` | Limits on running and queued requests |
 | `timeouts` | Idle and overall time limits |
 | `limits` | Request body size |
@@ -178,13 +179,13 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 **Model behaviour**
 - Fable 5.2, Fable 5.1, Fable 5, Opus 5.5, Opus 5, Sonnet 5.5 and Haiku 5.5 have safety classifiers that can decline harmless requests. The client sees `finish_reason: content_filter` and no reply. The log has a `model refused` line with the category.
 - `reasoning_extraction` is a common cause. It fires on prompts that ask the model to write its thinking or plan into the reply. Remove that instruction, and use the reasoning Forkline already streams.
-- A short note arriving alone after the latest message can be ignored. In testing, a one-sentence note in that position was often missed, while a block of 13 entries was used every time. Headings help.
+- A short note arriving alone after the latest message can be ignored. In testing, a one-sentence note in that position was often missed, while a block of 13 entries was used every time. Headings help. On a chat's first message with no character prompt at all, Haiku 5.5 ignored even a headed note there; with a character prompt it used it every time.
 
 **Message layout**
 - In the request, a system message can only sit right after a user message. One placed directly before a user message lands just after it, and `system-position-changed` reports this.
 - On Opus 4.7 and earlier, Sonnet 4.6 and 4.5, and Haiku 4.5, Claude Code turns system messages into user text in front of the latest message.
-- With a system message before any user message, Claude Code adds an assistant turn saying `No response requested.`.
-- The first message of a chat with no history keeps the environment text.
+- A system message with no user message before it in the history (rare: after a dropped blank user message, or on any first message with `firstMessage: "plain"`) is sent as user text, and Claude Code adds an assistant turn saying `No response requested.`. With the default `seeded`, system messages after a first message land right after it, where the client put them.
+- With `firstMessage: "plain"`, the first message of a chat keeps the environment text.
 
 **Parameters and models**
 - `temperature`, `top_p`, `seed` and other sampling fields have no effect. Claude Code offers no such controls.

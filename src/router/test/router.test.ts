@@ -12,17 +12,58 @@ import { MemorySessionStore } from '../memory-store.js';
 const router = () => createRouter(goldenConfig(), createLogger('silent'));
 
 describe('router v0', () => {
-  it('routes an empty history to case A with an empty store', async () => {
+  const plainRouter = () => createRouter({ ...goldenConfig(), firstMessage: 'plain' }, createLogger('silent'));
+
+  it('routes a first message to case E: seeds, then the live message as the last entry', async () => {
     const t = readFixture<TranslatedRequest>('golden/translated/first-message-plain.json');
     expect(t.history).toEqual([]);
     const plan = await router().route(t);
+    expect(plan).toMatchObject({ case: 'E', lockKey: null });
+    expect(plan.resume).toBe(plan.sessionId);
+    const entries = (await plan.sessionStore.load({ projectKey: 'x', sessionId: plan.sessionId }))!;
+    // goldenConfig has no model identity: environment and date seeds, then the live entry.
+    expect(entries.map((e) => e.type)).toEqual(['attachment', 'attachment', 'user']);
+    const live = entries.at(-1)!;
+    expect(live).toMatchObject({
+      parentUuid: entries[1]!.uuid,
+      sessionId: plan.sessionId,
+      type: 'user',
+      message: { role: 'user', content: t.livePrompt.content },
+      queueSkipSlashCommands: true,
+      queueSkipAttachments: true,
+    });
+    expect(Date.now() - Date.parse(live.timestamp as string)).toBeLessThan(60_000);
+  });
+
+  it('routes a first message with system entries after it to case E, those entries first', async () => {
+    const t = readFixture<TranslatedRequest>('golden/translated/first-message-lorebook.json');
+    expect(t.history.every((item) => item.role === 'system')).toBe(true);
+    const plan = await router().route(t);
+    expect(plan.case).toBe('E');
+    const entries = (await plan.sessionStore.load({ projectKey: 'x', sessionId: plan.sessionId }))!;
+    expect(entries).toHaveLength(t.history.length + 3);
+    expect(entries.at(-1)).toMatchObject({ type: 'user', queueSkipSlashCommands: true });
+    for (const [index, entry] of entries.entries()) expect(entry.parentUuid).toBe(index === 0 ? null : entries[index - 1]!.uuid);
+  });
+
+  it('with firstMessage "plain": an empty history is case A, a system-only history is case D', async () => {
+    const lore = await plainRouter().route(readFixture<TranslatedRequest>('golden/translated/first-message-lorebook.json'));
+    expect(lore.case).toBe('D');
+    const entries = (await lore.sessionStore.load({ projectKey: 'x', sessionId: lore.sessionId }))!;
+    expect(entries.some((e) => e.type === 'user')).toBe(false);
+  });
+
+  it('routes an empty history to case A with an empty store, with firstMessage "plain"', async () => {
+    const t = readFixture<TranslatedRequest>('golden/translated/first-message-plain.json');
+    expect(t.history).toEqual([]);
+    const plan = await plainRouter().route(t);
     expect(plan).toMatchObject({ case: 'A', lockKey: null });
     expect(plan.resume).toBeUndefined();
     expect(plan.forkSession).toBeUndefined();
     expect(await plan.sessionStore.load({ projectKey: 'x', sessionId: plan.sessionId })).toBeNull();
   });
 
-  it('routes any other history to case D with the session seeded', async () => {
+  it('routes a history with a user or assistant message to case D with the session seeded, no live entry', async () => {
     const t = readFixture<TranslatedRequest>('golden/translated/mid-system-consecutive.json');
     const plan = await router().route(t);
     expect(plan.case).toBe('D');

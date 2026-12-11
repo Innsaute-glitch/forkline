@@ -23,6 +23,7 @@
   },
   "adjustments": [
     "effort-mapped",
+    "environment-block-replaced",
     "min_p-ignored",
     "repetition_penalty-ignored",
     "system-header-added"

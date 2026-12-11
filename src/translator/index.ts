@@ -11,7 +11,7 @@ export function translate(request: ChatRequest, config: Config): TranslateResult
     return { ok: false, error: bridgeError('invalid-request', 'request body must be a JSON object') };
   }
 
-  const split = splitMessages(request.messages);
+  const split = splitMessages(request.messages, config.firstMessage);
   if (!split.ok) return split;
   const resolved = resolveParams(request, config);
   if (!resolved.ok) return resolved;
@@ -24,8 +24,9 @@ export function translate(request: ChatRequest, config: Config): TranslateResult
     ...new Set([
       ADJUSTMENT.systemHeaderAdded,
       ...(folds ? [ADJUSTMENT.systemPositionChanged] : []),
-      // The router replaces this text only on a rebuilt chat, which is any non-empty history.
-      ...(split.value.history.length > 0 ? [ADJUSTMENT.environmentBlockReplaced] : []),
+      // The router replaces this text on every seeded run: a rebuilt chat (D) and, with
+      // firstMessage "seeded", a first message (E). Case A, the "plain" first message, keeps it.
+      ...(config.firstMessage === 'seeded' || split.value.history.length > 0 ? [ADJUSTMENT.environmentBlockReplaced] : []),
       ...split.value.adjustments,
       ...resolved.value.adjustments,
     ]),

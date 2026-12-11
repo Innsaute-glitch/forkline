@@ -124,8 +124,11 @@ export interface SplitMessages {
   adjustments: string[];
 }
 
-/** Validates and splits `messages` into system prompt, history and live prompt. */
-export function splitMessages(raw: unknown): Result<SplitMessages> {
+/**
+ * Validates and splits `messages` into system prompt, history and live prompt. `firstMessage` is
+ * the config value: with "seeded", a history holding no user or assistant item is case E.
+ */
+export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain'): Result<SplitMessages> {
   if (!Array.isArray(raw) || raw.length === 0) return fail('messages must be a non-empty array');
 
   const messages: NormalizedMessage[] = [];
@@ -200,8 +203,10 @@ export function splitMessages(raw: unknown): Result<SplitMessages> {
   }
 
   // With no user message before it, Claude Code wraps a system entry as a user message and adds a
-  // made-up assistant turn.
-  if (history[0]?.role === 'system') adjustments.add(ADJUSTMENT.systemPositionChanged);
+  // made-up assistant turn. Not on case E (a seeded first message): there the history holds only
+  // system entries the client put after the live message, and they land right after it.
+  const caseE = firstMessage === 'seeded' && !history.some((item) => item.role !== 'system');
+  if (history[0]?.role === 'system' && !caseE) adjustments.add(ADJUSTMENT.systemPositionChanged);
 
   return {
     ok: true,

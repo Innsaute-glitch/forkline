@@ -26,10 +26,10 @@ function translated(name: string, live?: string): TranslatedRequest {
   return t;
 }
 
-async function go(t: TranslatedRequest, signal = new AbortController().signal, queryFn?: QueryFn) {
-  const router = createRouter(config, createLogger('silent'));
+async function go(t: TranslatedRequest, signal = new AbortController().signal, queryFn?: QueryFn, cfg: Config = config) {
+  const router = createRouter(cfg, createLogger('silent'));
   const plan = await router.route(t);
-  const events = await collect(run({ translated: t, plan, config, signal }, queryFn));
+  const events = await collect(run({ translated: t, plan, config: cfg, signal }, queryFn));
   return { events, plan };
 }
 
@@ -64,10 +64,10 @@ beforeAll(() => {
 afterAll(async () => { await childrenGone(); });
 
 describe.skipIf(!process.env[ENV.claudeToken])('runner against real Claude Code (Haiku)', () => {
-  it('streams reasoning and text for a rebuilt chat (case D, system-only history first)', async () => {
+  it('streams text for a seeded first message with a system entry after it (case E)', async () => {
     const t = translated('first-message-lorebook', 'Reply with one short sentence about the island.');
     const { events, plan } = await go(t);
-    expect(plan.case).toBe('D');
+    expect(plan.case).toBe('E');
     expect(events[0]).toMatchObject({ type: 'started', model: HAIKU });
     expect(events.filter((e) => e.type === 'text').length).toBeGreaterThan(0);
     const last = events.at(-1);
@@ -75,10 +75,10 @@ describe.skipIf(!process.env[ENV.claudeToken])('runner against real Claude Code 
     expect(events.filter((e) => e.type === 'finished' || e.type === 'error')).toHaveLength(1);
   });
 
-  it('streams reasoning events when the model thinks, for a case A request', async () => {
+  it('streams reasoning events when the model thinks, for a case A request (firstMessage "plain")', async () => {
     const t = translated('first-message-plain', 'Think it through, then answer: which is larger, 9.11 or 9.9, and by how much?');
     t.params.effort = 'high';
-    const { events, plan } = await go(t);
+    const { events, plan } = await go(t, undefined, undefined, { ...config, firstMessage: 'plain' });
     expect(plan.case).toBe('A');
     const kinds = new Set(events.map((e) => e.type));
     expect(kinds.has('text')).toBe(true);

@@ -16,6 +16,7 @@
     }
   ],
   "defaultModel": "claude-sonnet-5-5",
+  "firstMessage": "seeded",
   "defaultEffort": "medium",
   "paths": {
     "workDir": "/tmp/forkline-golden/work",

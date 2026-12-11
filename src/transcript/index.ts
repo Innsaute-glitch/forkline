@@ -140,3 +140,27 @@ export function buildSeedEntries(
   }
   return entries;
 }
+
+/**
+ * Case E: the live message as the last, unanswered transcript entry. Claude Code runs it as the
+ * turn (with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`), so no prompt is sent. The two `queueSkip...`
+ * fields are what Claude Code stores for a prompt sent with `verbatimPrompts`: without them `/help`
+ * is answered locally and `/init` is replaced. The timestamp must be now: Claude Code ignores an
+ * interrupted prompt older than 6 hours. Pure given `ctx`.
+ */
+export function buildLiveEntry(
+  parentUuid: string | null,
+  livePrompt: HistoryItem & { role: 'user' },
+  ctx: EntryContext,
+): SessionStoreEntry {
+  return {
+    parentUuid,
+    uuid: ctx.newUuid(),
+    timestamp: ctx.now(),
+    sessionId: ctx.sessionId,
+    type: 'user',
+    message: { role: 'user', content: toContent(livePrompt.content) },
+    queueSkipSlashCommands: true,
+    queueSkipAttachments: true,
+  };
+}
