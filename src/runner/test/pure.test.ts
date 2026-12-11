@@ -36,7 +36,8 @@ describe('buildSubprocessEnv', () => {
     };
     const env = buildSubprocessEnv(goldenConfig(), translated(), parent);
     expect(Object.keys(env).sort()).toEqual([
-      'CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR',
+      'CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK', 'CLAUDE_CODE_DISABLE_REFUSAL_RETRY',
+      'CLAUDE_CODE_DISABLE_TERMINAL_TITLE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR',
       'DISABLE_AUTOUPDATER', 'DISABLE_COMPACT', 'ENABLE_CLAUDEAI_MCP_SERVERS', 'HOME', 'LANG', 'PATH', 'TZ',
     ]);
     expect(Object.keys(env).some((k) => k.startsWith('FORKLINE_'))).toBe(false);
@@ -44,6 +45,9 @@ describe('buildSubprocessEnv', () => {
     expect(env[CLAUDE_ENV.configDir]).toBe('/tmp/forkline-golden/config');
     expect(env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false');
     expect(env.DISABLE_COMPACT).toBe('1');
+    expect(env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK).toBe('1');
+    expect(env.CLAUDE_CODE_DISABLE_REFUSAL_RETRY).toBe('1');
+    expect(env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe('1');
     expect(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe('64000');
   });
   it('omits the output cap when unset and skips absent allow-list variables', () => {

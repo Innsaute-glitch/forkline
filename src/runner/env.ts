@@ -20,6 +20,10 @@ export function buildSubprocessEnv(
   env[CLAUDE_ENV.disableAttachments] = '1';
   env[CLAUDE_ENV.claudeAiMcp] = 'false';
   env[CLAUDE_ENV.disableCompact] = '1';
+  // A refusal ends the run with one request: no same-model retry, no switch to another model.
+  env[CLAUDE_ENV.disableRefusalFallback] = '1';
+  env[CLAUDE_ENV.disableRefusalRetry] = '1';
+  env[CLAUDE_ENV.disableTerminalTitle] = '1';
   if (translated.params.maxOutputTokens !== null) {
     env[CLAUDE_ENV.maxOutputTokens] = String(translated.params.maxOutputTokens);
   }

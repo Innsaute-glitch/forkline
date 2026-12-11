@@ -72,6 +72,12 @@ export const CLAUDE_ENV = {
   claudeAiMcp: 'ENABLE_CLAUDEAI_MCP_SERVERS',
   disableCompact: 'DISABLE_COMPACT',
   maxOutputTokens: 'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+  /** No switch to another model after a refusal: Forkline never accepts one. */
+  disableRefusalFallback: 'CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK',
+  /** No second request to the same model after a refusal. */
+  disableRefusalRetry: 'CLAUDE_CODE_DISABLE_REFUSAL_RETRY',
+  /** No session-title side requests on a first message. */
+  disableTerminalTitle: 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
 } as const;
 
 /** Copied from the parent process into the Claude Code environment when present. */
