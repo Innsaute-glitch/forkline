@@ -42,6 +42,10 @@ export interface OutcomeFacts {
   result?: ResultFacts;
   /** The iterator threw and no result had arrived. */
   thrownMessage?: string;
+  /** Forkline set `maxBudgetUsd` (`outputLimit: "stop"`), so `error_max_budget_usd` is the normal ending. */
+  budgetStop: boolean;
+  /** `stop_reason` of the last main-thread `message_delta`, or null if none arrived. */
+  lastStopReason: string | null;
 }
 
 export type Outcome =
@@ -51,6 +55,11 @@ export type Outcome =
 export const EMPTY_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
 const THROWN_PREFIX = 'Claude Code returned an error result: ';
+
+/** The result subtype when the run went over `maxBudgetUsd`. */
+export const BUDGET_SUBTYPE = 'error_max_budget_usd';
+/** Stop reasons of a response that streamed to its end. */
+const COMPLETE_STOP_REASONS = ['end_turn', 'stop_sequence', 'max_tokens'];
 
 /** The iterator rethrows an error result as an Error with this prefix; the text after it is Claude's message. */
 export function stripThrownPrefix(message: string): string {
@@ -80,6 +89,25 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
   if (facts.stopReasonRefusal) return { kind: 'finished', finishReason: 'content_filter' };
 
   const result = facts.result;
+  // The one exception to "is_error is an error": with Forkline's budget set, every run ends as
+  // error_max_budget_usd after the first response. It is a normal ending only when that response
+  // streamed to its end and nothing else went wrong; the finish reason is the model's own.
+  if (
+    facts.budgetStop &&
+    result?.subtype === BUDGET_SUBTYPE &&
+    facts.sawMessageStart &&
+    facts.lastStopReason !== null &&
+    COMPLETE_STOP_REASONS.includes(facts.lastStopReason) &&
+    facts.assistantErrors.length === 0 &&
+    facts.syntheticText.length === 0
+  ) {
+    // Cut at max_tokens: the text so far, as `length`, even when thinking used the whole limit.
+    if (facts.lastStopReason === 'max_tokens') return { kind: 'finished', finishReason: 'length' };
+    if (!facts.sawText) {
+      return { kind: 'error', error: bridgeError('upstream', 'model returned an empty reply') };
+    }
+    return { kind: 'finished', finishReason: 'stop' };
+  }
   const synthetic = facts.syntheticText.length > 0;
   const text = result?.message || facts.syntheticText.at(-1) || (facts.thrownMessage ? stripThrownPrefix(facts.thrownMessage) : '');
   // A result decides; without one, local text or a thrown error means the run failed.

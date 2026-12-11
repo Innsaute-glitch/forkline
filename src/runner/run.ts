@@ -8,6 +8,7 @@ import { servedModelMatches } from './guard.js';
 import { removeLocalTranscript } from './local-transcript.js';
 import { buildPrompt, buildQueryOptions } from './options.js';
 import {
+  BUDGET_SUBTYPE,
   classifyOutcome,
   EMPTY_USAGE,
   stripThrownPrefix,
@@ -105,7 +106,11 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     sawText: false,
     assistantErrors: [],
     syntheticText: [],
+    budgetStop: config.outputLimit === 'stop',
+    lastStopReason: null,
   };
+  // Usage of the main-thread response from the stream: the budget result reports no output tokens.
+  let streamUsage: TokenUsage | null = null;
   let started = false;
   let refusalCategory: string | null = null;
   let guardError: string | null = null;
@@ -145,6 +150,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
             break;
           }
           facts.sawMessageStart = true;
+          if (streamUsage === null) streamUsage = usageOf(ev.message.usage);
           if (!started) {
             started = true;
             arm(config.timeouts.streamIdleMs, 'idle');
@@ -152,6 +158,11 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
           }
         } else if (ev.type === 'message_delta') {
           if (ev.delta.stop_reason === 'refusal') facts.stopReasonRefusal = true;
+          facts.lastStopReason = ev.delta.stop_reason ?? null;
+          const out = (ev.usage as { output_tokens?: number } | undefined)?.output_tokens;
+          // Cast: TypeScript does not follow the assignment at message_start inside this loop.
+          const soFar = streamUsage as TokenUsage | null;
+          if (soFar !== null && out !== undefined) streamUsage = { ...soFar, outputTokens: out };
         } else if (ev.type === 'content_block_delta' && started) {
           if (ev.delta.type === 'thinking_delta') {
             if (ev.delta.thinking) yield { type: 'reasoning', text: ev.delta.thinking };
@@ -231,6 +242,11 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
       'model refused',
     );
   }
+  if (facts.budgetStop && facts.sawMessageStart && facts.result && !facts.result.isError && facts.result.subtype === 'success') {
+    // The reply budget did not end the run: Claude Code may not price this model, so a reply cut at
+    // max_tokens would be continued again (more requests). Metadata only.
+    log().warn({ model: translated.claudeModel, routeCase: plan.case }, 'reply budget did not stop the run');
+  }
   if (outcome.kind === 'error') {
     yield { type: 'error', error: outcome.error };
     return;
@@ -243,6 +259,6 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     type: 'finished',
     sessionId: plan.sessionId,
     finishReason: outcome.finishReason,
-    usage: facts.result?.usage ?? EMPTY_USAGE,
+    usage: facts.result?.subtype === BUDGET_SUBTYPE ? (streamUsage ?? EMPTY_USAGE) : (facts.result?.usage ?? EMPTY_USAGE),
   };
 }

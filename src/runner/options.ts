@@ -2,7 +2,7 @@
 import type { Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.js';
 import { toContent } from '../transcript/index.js';
-import { CLAUDE_ENV } from '../constants.js';
+import { CLAUDE_ENV, REPLY_BUDGET_USD } from '../constants.js';
 import type { RoutePlan, TranslatedRequest } from '../types.js';
 import { buildSubprocessEnv } from './env.js';
 
@@ -37,6 +37,8 @@ export function buildQueryOptions(
     abortController,
     env: buildSubprocessEnv(config, translated, parentEnv),
   };
+  // Stops Claude Code after the first response, so a reply cut at max_tokens costs one request.
+  if (config.outputLimit === 'stop') options.maxBudgetUsd = REPLY_BUDGET_USD;
   switch (plan.case) {
     case 'A':
       options.sessionId = plan.sessionId;

@@ -87,5 +87,12 @@ export const PASSTHROUGH_ENV: readonly string[] = ['PATH', 'HOME', 'LANG', 'TZ']
 
 export const DEFAULT_CONFIG_PATH = 'config/forkline.dev.json';
 
+/**
+ * `maxBudgetUsd` for every run with `outputLimit: "stop"`. Any response exceeds it, so Claude Code
+ * ends the run after the first response, before it can send an output-limit continuation. The run
+ * then ends as `error_max_budget_usd`, which the outcome mapping reads as a normal ending.
+ */
+export const REPLY_BUDGET_USD = 1e-9;
+
 /** Pinned engine, shown on /health. Must match package.json. */
 export const SDK_VERSION = '0.3.345';

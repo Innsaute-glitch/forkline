@@ -110,6 +110,7 @@
   ],
   "defaultModel": "claude-sonnet-5-5",
   "firstMessage": "seeded",
+  "outputLimit": "stop",
   "thinkingDisplay": "summarized",
   "defaultEffort": "medium",
   "adjustments": "report",

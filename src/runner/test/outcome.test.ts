@@ -4,7 +4,7 @@ import { classifyOutcome, EMPTY_USAGE, type OutcomeFacts, type ResultFacts } fro
 const NOW = 1_000_000;
 const facts = (over: Partial<OutcomeFacts> = {}): OutcomeFacts => ({
   refusalNoFallback: false, refusalFallback: false, stopReasonRefusal: false,
-  sawMessageStart: true, sawText: true, assistantErrors: [], syntheticText: [], ...over,
+  sawMessageStart: true, sawText: true, assistantErrors: [], syntheticText: [], budgetStop: false, lastStopReason: 'end_turn', ...over,
 });
 const result = (over: Partial<ResultFacts> = {}): ResultFacts => ({
   isError: false, subtype: 'success', apiErrorStatus: null, stopReason: 'end_turn', message: 'reply',
@@ -97,5 +97,48 @@ describe('classifyOutcome', () => {
   it('anything else is upstream with the error text', () => {
     expect(errorOf(facts({ sawText: false, thrownMessage: 'spawn failed' }))).toMatchObject({ code: 'upstream', message: 'spawn failed' });
     expect(errorOf(facts({ sawText: false }))).toMatchObject({ code: 'upstream', message: 'Claude Code ended without a result' });
+  });
+});
+
+describe('the budget ending (outputLimit "stop")', () => {
+  const budget = (over: Partial<ResultFacts> = {}) => result({ isError: true, subtype: 'error_max_budget_usd', message: '', ...over });
+  const finish = (f: OutcomeFacts) => classifyOutcome(f, NOW);
+
+  it('is a normal ending after a complete response: end_turn is stop, max_tokens is length', () => {
+    expect(finish(facts({ budgetStop: true, result: budget(), lastStopReason: 'end_turn' }))).toEqual({ kind: 'finished', finishReason: 'stop' });
+    expect(finish(facts({ budgetStop: true, result: budget(), lastStopReason: 'stop_sequence' }))).toEqual({ kind: 'finished', finishReason: 'stop' });
+    expect(finish(facts({ budgetStop: true, result: budget(), lastStopReason: 'max_tokens' }))).toEqual({ kind: 'finished', finishReason: 'length' });
+  });
+
+  it('a cut with no text yet (thinking used the limit) is an empty length reply', () => {
+    expect(finish(facts({ budgetStop: true, sawText: false, result: budget(), lastStopReason: 'max_tokens' }))).toEqual({ kind: 'finished', finishReason: 'length' });
+  });
+
+  it('a complete response with no text is still an empty-reply error', () => {
+    const out = finish(facts({ budgetStop: true, sawText: false, result: budget(), lastStopReason: 'end_turn' }));
+    expect(out.kind === 'error' && out.error.message).toBe('model returned an empty reply');
+  });
+
+  it('stays an error when Forkline did not set the budget', () => {
+    expect(finish(facts({ budgetStop: false, result: budget(), lastStopReason: 'end_turn' })).kind).toBe('error');
+  });
+
+  it('stays an error when the response did not stream to its end', () => {
+    expect(finish(facts({ budgetStop: true, result: budget(), lastStopReason: null })).kind).toBe('error');
+    expect(finish(facts({ budgetStop: true, sawMessageStart: false, result: budget(), lastStopReason: null })).kind).toBe('error');
+  });
+
+  it('stays an error with an assistant error frame or local synthetic text', () => {
+    expect(finish(facts({ budgetStop: true, result: budget(), assistantErrors: ['server_error'] })).kind).toBe('error');
+    expect(finish(facts({ budgetStop: true, result: budget(), syntheticText: ['API Error'] })).kind).toBe('error');
+  });
+
+  it('only for that exact subtype: any other is_error result stays an error', () => {
+    expect(finish(facts({ budgetStop: true, result: result({ isError: true, subtype: 'error_during_execution', message: 'x' }) })).kind).toBe('error');
+    expect(finish(facts({ budgetStop: true, result: result({ isError: true, message: 'x' }) })).kind).toBe('error');
+  });
+
+  it('a refusal still wins', () => {
+    expect(finish(facts({ budgetStop: true, refusalNoFallback: true, result: budget(), lastStopReason: 'refusal' }))).toEqual({ kind: 'finished', finishReason: 'content_filter' });
   });
 });

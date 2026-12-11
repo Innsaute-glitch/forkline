@@ -139,6 +139,7 @@ Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json`
 | `thinkingDisplay` | `summarized` or `omitted` |
 | `defaultEffort` | Used when the client sends no `reasoning_effort` |
 | `adjustments` | `report` or `reject` |
+| `outputLimit` | `stop` (default) or `continue`. `stop` ends a reply that reaches `max_tokens` after one request. It works by setting a near-zero `maxBudgetUsd`, which makes Claude Code stop after each response. `continue` is a fallback in case an engine update breaks that |
 | `firstMessage` | `seeded` (default) or `plain`. `plain` sends a chat's first message the old way: it keeps Claude Code's environment text. It's a fallback in case an engine update breaks the seeded route |
 | `concurrency` | Limits on running and queued requests |
 | `timeouts` | Idle and overall time limits |
@@ -191,7 +192,7 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 - `temperature`, `top_p`, `seed` and other sampling fields have no effect. Claude Code offers no such controls.
 - `n` above 1, `response_format`, tool calls and assistant prefill are rejected with a 400.
 - Claude Code can't resume partway through a reply. A client's Continue action asks the model to carry on instead, so a sentence cut off mid-word may not join perfectly.
-- A reply that runs over `max_tokens` is an error, not a cut-off reply, and thinking counts towards the limit.
+- A reply that reaches `max_tokens` ends there with `finish_reason: length`, after one request, and thinking counts towards the limit. If thinking uses the whole limit, the reply is empty. With `outputLimit: "continue"`, Claude Code instead continues up to three times (each a new request) and the reply then ends in an error.
 - Remote image URLs are never fetched.
 - Fable models need usage credits. Without them, requests return a 429.
 - Compaction is off, so a chat that outgrows the context window should fail with a clear error. It is never silently rewritten. This hasn't been tested end to end.

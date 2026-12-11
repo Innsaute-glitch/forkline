@@ -104,6 +104,12 @@ describe('buildQueryOptions', () => {
     expect(o.sessionStore).toBe(store);
   });
 
+  it('sets the reply budget with outputLimit "stop" (the default) and not with "continue"', () => {
+    expect(build(plan({ case: 'D', resume: 's1' })).maxBudgetUsd).toBe(1e-9);
+    const cont = buildQueryOptions(translated(), plan({ case: 'D', resume: 's1' }), { ...goldenConfig(), outputLimit: 'continue' }, abort, {});
+    expect('maxBudgetUsd' in cont).toBe(false);
+  });
+
   it('follows the configured thinking display', () => {
     const config = { ...goldenConfig(), thinkingDisplay: 'omitted' as const };
     const o = buildQueryOptions(translated(), plan({ case: 'A' }), config, abort, {});

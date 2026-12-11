@@ -49,6 +49,11 @@ const fileSchema = z
     adjustments: z.enum(['report', 'reject']).default('report'),
     /** "seeded": a first message is seeded like a rebuilt chat (case E). "plain": case A, the fallback. */
     firstMessage: z.enum(['seeded', 'plain']).default('seeded'),
+    /**
+     * "stop": a reply that reaches max_tokens ends there, after one request, as `length`.
+     * "continue": Claude Code's own continuations (up to three more requests), then an error.
+     */
+    outputLimit: z.enum(['stop', 'continue']).default('stop'),
     retention: z
       .strictObject({
         forkTtlMinutes: positiveInt.default(60),
