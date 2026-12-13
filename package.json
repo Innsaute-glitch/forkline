@@ -10,6 +10,10 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "check": "bash tools/check/check.sh",
+    "check:seams": "vitest run src/test/contract.test.ts src/test/contract-snapshot.test.ts src/test/pipeline.seam.test.ts",
+    "check:scope": "bash tools/check/scope.sh",
+    "setup:worktree": "bash tools/check/setup-worktree.sh",
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:live": "node --env-file-if-exists=secrets/forkline.env node_modules/vitest/vitest.mjs run --config vitest.live.config.ts",

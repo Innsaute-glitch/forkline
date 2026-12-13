@@ -10,6 +10,7 @@ Last updated 2026-12-13.
 
 - **Status:** v0 is finished and passed a real phone test through Lumiverse on Sonnet 5.5: edits, swipes, continue, stop mid-reply, reasoning display, cache reads and system prompt changes. That test was on engine 0.3.318 and has not been repeated since.
 - **Own entrypoint label (2026-12-13):** start flag `--own-label`, off by default. Merged into `main` (f35ae3e) after three verifier rounds (last: no concerns): 319 unit tests pass, and regression checks 9, 11, 17 and the new 19 pass (19 makes one live Haiku call without and one with the label: 112 input tokens both ways). See Open items.
+- **Wave tooling (2026-12-13):** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` (local). Branch `wave-tooling`.
 - **Tests at last run (2026-12-13, engine 0.3.346):** 313 unit tests and 9 live tests passing. Regression: 17 of 18 passed. Check 11 failed only on the billing line's version number (input tokens unchanged: first message 112, rebuilt 124), and its baseline was recorded again. Check 13 served 11 models as requested (the 3 Fable models skipped for credits). On 2026-12-12 (engine 0.3.345) Haiku 4.5 once answered "No." instead of recalling the password in check 13, then recalled it 8 of 8 times, so that was the model.
 - **Engine:** Agent SDK 0.3.346, which bundles Claude Code 2.1.346. The pin is exact. Upgraded from 0.3.345 on 2026-12-13 to stay current; nothing in it was needed. A local capture of first-message, rebuilt and case A chats showed the same messages, system blocks, tools and request count as 2.1.345. Only the billing line's version, the user-agent and a new `cc_entrypoint` field in the request's `metadata.user_id` changed; that field is not prompt text and costs no tokens. One fix may help on the VPS: an API refusal for another reason, such as a blocked IP address, no longer looks like a sign-in failure, so it should stop showing as `auth-failed` ("Claude Code is not signed in"). Not seen live. Before that: 0.3.345 was taken for the 2.1.339 fix of the first message after a resume sometimes being sent, and counted, twice.
 - **Models:** Opus 4.5 retires on 2027-01-22. Remove it from the configs then.
@@ -68,6 +69,7 @@ If those files exist, add new findings to `plan-brief.md` as well as here. If th
 | `config/` | Dev and example configs. Models live only here |
 | `fixtures/` | Invented requests, run events and golden output |
 | `tools/regression/` | Live checks. Run before any engine upgrade |
+| `tools/check/` | `check`, `check:scope` (probe of every layer against a baseline tag), worktree setup |
 | `deploy/` | Install script, systemd unit, VPS runbook, and `TERMUX.md` for Android |
 | `docs/task-5-store-design.md` | The dropped session store: why, and when to revisit it |
 
@@ -82,7 +84,13 @@ npm run build
 npm start            # dist/main.js, loads secrets/forkline.env, port 8800
 npm run test:live    # real Haiku calls
 npm run regression   # real calls, one per configured model. About 3 minutes, 36 runs
+npm run check        # the free gate: typecheck, unit tests, build; prints failures, then PASS or FAIL
+npm run check:seams  # the cross-module tests, run at each merge
+npm run check:scope -- --label <name>   # where behaviour changed against the tag scope-base; never fails
+npm run setup:worktree                  # first, in a fresh git worktree: links the untracked files in
 ```
+
+`check` takes a machine-wide lock (`/tmp/forkline-check.lock`), so parallel runs queue; with paths after `--` it narrows only the unit tests. Its full output is in `.check-output/last.txt`. `check:scope` runs `tools/check/probe.ts` against the baseline tree (extracted with `git archive`) and the current tree, and compares each layer: the contract constants, `translate`, `route` and the seeded entries, the query options and env, `buildPrompt`, the SSE and JSON output, the HTTP handler with a fake run, and the real Claude Code request captured on 127.0.0.1 with a dummy token. It takes about 30 s (`--no-wire`: 10 s) and writes `tasks/scope/<name>.txt`, whose last line is `UNCHANGED` or `CHANGED n areas`. The baseline tag moves only with the owner's yes. `fixtures/contract/snapshot.json` pins every item in `src/constants.ts` and the error statuses; a change fails `check` unless `tasks/approved-changes/` approves that exact item. After an approved change, rewrite it with `UPDATE_CONTRACT_SNAPSHOT=1 npx vitest run src/test/contract-snapshot.test.ts`.
 
 `npm run regression -- --only N`, `--skip N`, `--list`, `--record-baseline` and `--wrong N` are available. `--wrong N` proves a check can fail.
 
