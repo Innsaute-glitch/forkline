@@ -28,6 +28,8 @@ export interface CapturedBody {
 export interface Captured {
   /** The first main messages request. Claude Code retries a 400, so later ones are identical copies. */
   body: CapturedBody;
+  /** That request's headers, without `authorization`. */
+  headers: Record<string, string | string[] | undefined>;
   path: string;
   requestCount: number;
 }
@@ -94,7 +96,8 @@ async function startCaptureServer(isMain: (body: CapturedBody) => boolean): Prom
             // Claude Code also sends side requests (a session title, for one); only the main one counts.
             if (isMain(body)) {
               seen = true;
-              resolveFirst({ body, path });
+              const { authorization: _token, ...headers } = request.headers;
+              resolveFirst({ body, path, headers });
             }
           } catch {
             /* a body that is not JSON is simply never captured */

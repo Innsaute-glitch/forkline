@@ -156,6 +156,26 @@ Each model can also set these:
 | `marketingName`, `knowledgeCutoff` | Must match Claude Code's own values exactly, or that model's name and cutoff line stays in the prompt |
 | `foldsSystemMessages` | Set for models where Claude Code turns system messages into user text |
 
+### Start flag
+
+`--own-label` makes Claude Code name Forkline as the client on each request (`forkline`) instead of the Agent SDK's default `sdk-ts`. It is off unless you pass it:
+
+```bash
+npm start -- --own-label
+```
+
+Why it exists: public tests ([anthropics/claude-code#97074](https://github.com/anthropics/claude-code/issues/97074)) found that requests labelled `sdk-ts` or `sdk-cli` use the 5-hour usage window about 1.6 to 2.9 times as fast as other labels for the same tokens. The weekly window showed little or no difference. Anthropic hasn't said whether that is intended, and the label setting is undocumented, so it stays off by default and using it is your call.
+
+What it changes:
+- The label, in the request's user-agent, billing line and metadata. Nothing else in the request changes.
+- Under any non-SDK label, Claude Code adds a paragraph about a scratchpad folder to its environment text. Forkline seeds that folder's path so the paragraph is not sent.
+- With `firstMessage: "plain"`, nothing can hold that paragraph back on a chat's first message, so those requests keep `sdk-ts`.
+- Claude Code also makes an empty scratchpad folder for each session under `/tmp/claude-<uid>/`. Forkline removes them: at startup, after each run, and any older than an hour.
+
+With the flag, Forkline won't start if it can't seed that path: on a system without user ids, or when the work folder's full path is over 200 characters.
+
+Forkline also refuses to start on any argument it doesn't know, so a mistyped flag can't leave the label off without you noticing.
+
 ## API
 
 | Route | Purpose |
@@ -176,6 +196,7 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 - Rebuilding sessions relies on the SDK's `sessionStore` option, which is marked alpha, and on a transcript format that isn't documented.
 - Replacing the environment text relies on Claude Code internals. If that stops working, the text comes back and costs about 360 tokens per request. Chats keep working.
 - The replacement only applies when Forkline's values match Claude Code's exactly. A mismatch has the same safe result.
+- With `--own-label`, holding back the scratchpad paragraph relies on Forkline computing the same folder path as Claude Code. If that rule changes, the paragraph comes back (about 200 tokens per request). Regression check 19 catches it.
 
 **Model behaviour**
 - Fable 5.2, Fable 5.1, Fable 5, Opus 5.5, Opus 5, Sonnet 5.5 and Haiku 5.5 have safety classifiers that can decline harmless requests. The client sees `finish_reason: content_filter` and no reply. The log has a `model refused` line with the category.

@@ -9,7 +9,7 @@ import { release, type } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { Config } from '../config.js';
 import type { Logger } from '../logger.js';
-import { buildEntries, buildLiveEntry, buildSeedEntries, type SeedFacts } from '../transcript/index.js';
+import { buildEntries, buildLiveEntry, buildSeedEntries, scratchpadPath, type SeedFacts } from '../transcript/index.js';
 import type { RoutePlan, Router, TranslatedRequest } from '../types.js';
 import { MemorySessionStore } from './memory-store.js';
 
@@ -39,10 +39,11 @@ export function detectShell(path = process.env.PATH ?? ''): string {
   return path.split(delimiter).some((dir) => dir && existsSync(join(dir, 'zsh'))) ? 'zsh' : 'bash';
 }
 
-function seedFacts(config: Config, claudeModel: string): SeedFacts {
+function seedFacts(config: Config, claudeModel: string, sessionId: string): SeedFacts {
   const model = config.models.find((candidate) => candidate.claudeModel === claudeModel);
+  const workDir = realWorkDir(config.paths.workDir);
   return {
-    workDir: realWorkDir(config.paths.workDir),
+    workDir,
     platform: process.platform,
     shell: detectShell(),
     osVersion: `${type()} ${release()}`,
@@ -51,6 +52,8 @@ function seedFacts(config: Config, claudeModel: string): SeedFacts {
       model?.marketingName && model.knowledgeCutoff
         ? { modelId: claudeModel, marketingName: model.marketingName, knowledgeCutoff: model.knowledgeCutoff }
         : null,
+    // Only the own label makes Claude Code report a scratchpad; without it the snapshot stays as it was.
+    scratchpadDirectory: config.ownLabel ? scratchpadPath(workDir, sessionId) : null,
   };
 }
 
@@ -73,7 +76,7 @@ export function createRouter(config: Config, _log: Logger): Router {
       const entries = buildEntries(translated.history, ctx);
       const seeds = buildSeedEntries(
         entries.at(-1)?.uuid ?? null,
-        seedFacts(config, translated.claudeModel),
+        seedFacts(config, translated.claudeModel, sessionId),
         ctx,
       );
       const live = caseE ? [buildLiveEntry(seeds.at(-1)?.uuid ?? null, translated.livePrompt, ctx)] : [];

@@ -30,6 +30,8 @@ research-notes.md
 CLAUDE.md
 tasks/
 notes.md
+decisions.md
+scripts/
 .playwright-mcp/
 
 # Machine-local config (the dev and example configs are committed)

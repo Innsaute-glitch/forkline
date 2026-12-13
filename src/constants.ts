@@ -80,6 +80,16 @@ export const CLAUDE_ENV = {
   disableTerminalTitle: 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
   /** Case E: Claude Code runs the seeded, unanswered last user entry as the turn. */
   resumeInterruptedTurn: 'CLAUDE_CODE_RESUME_INTERRUPTED_TURN',
+  /** The client name Claude Code sends with each request. Unset, the SDK sets `sdk-ts`. */
+  entrypoint: 'CLAUDE_CODE_ENTRYPOINT',
+} as const;
+
+/** Forkline's own entrypoint label, sent only when started with `START_FLAGS.ownLabel`. */
+export const OWN_ENTRYPOINT_LABEL = 'forkline';
+
+/** Command-line flags `main.ts` accepts. Any other argument stops startup. */
+export const START_FLAGS = {
+  ownLabel: '--own-label',
 } as const;
 
 /** Copied from the parent process into the Claude Code environment when present. */

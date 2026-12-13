@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { createLogger } from '../../logger.js';
 import { goldenConfig, readFixture } from '../../test/helpers.js';
 import type { TranslatedRequest } from '../../types.js';
 import { createRouter, detectShell } from '../index.js';
+import { ownLabelProblem, scratchpadPath } from '../../transcript/index.js';
 import { MemorySessionStore } from '../memory-store.js';
 
 const router = () => createRouter(goldenConfig(), createLogger('silent'));
@@ -91,6 +92,45 @@ describe('router v0', () => {
       expect(seed.rendered).toEqual([{ content: INJECTED_TEXT_FILLER }]);
       expect(seed.renderedRole).toBe('system');
     }
+  });
+
+  it('seeds the scratchpad path only with the own label, and nothing on case A (EL-2, EL-3)', async () => {
+    const workDir = mkdtempSync(join(tmpdir(), 'forkline.el2_'));
+    const config = { ...goldenConfig(), paths: { ...goldenConfig().paths, workDir } };
+    const environment = async (on: boolean, fixture: string) => {
+      const plan = await createRouter({ ...config, ownLabel: on }, createLogger('silent')).route(
+        readFixture<TranslatedRequest>(fixture),
+      );
+      const entries = (await plan.sessionStore.load({ projectKey: 'x', sessionId: plan.sessionId }))!;
+      const seed = entries.find((e) => (e.attachment as { type?: string } | undefined)?.type === 'environment');
+      return { plan, snapshot: (seed?.attachment as { snapshot: Record<string, unknown> }).snapshot };
+    };
+    for (const fixture of ['golden/translated/first-message-plain.json', 'golden/translated/edit.json']) {
+      const off = await environment(false, fixture);
+      expect(Object.keys(off.snapshot)).toEqual([
+        'workingDirectory', 'isWorktree', 'isGitRepo', 'additionalWorkingDirectories', 'platform', 'shell', 'osVersion',
+      ]);
+      const on = await environment(true, fixture);
+      expect(on.snapshot.scratchpadDirectory).toBe(scratchpadPath(realpathSync(workDir), on.plan.sessionId));
+      expect(on.snapshot.scratchpadDirectory).toMatch(/^\/tmp\/claude-\d+\/-tmp-forkline-el2-[^/]+\/[0-9a-f-]{36}\/scratchpad$/);
+    }
+    const plain = await createRouter({ ...config, ownLabel: true, firstMessage: 'plain' }, createLogger('silent')).route(
+      readFixture<TranslatedRequest>('golden/translated/first-message-plain.json'),
+    );
+    expect(plain.case).toBe('A');
+    expect(await plain.sessionStore.load({ projectKey: 'x', sessionId: plain.sessionId })).toBeNull();
+  });
+
+  it('builds the scratchpad path as Claude Code does: every non-alphanumeric becomes a dash (EL-2)', () => {
+    expect(scratchpadPath('/home/u/.forkline-dev/work_1', 'sid', 1000)).toBe('/tmp/claude-1000/-home-u--forkline-dev-work-1/sid/scratchpad');
+    expect(scratchpadPath('/w', 'sid', null)).toBeNull();
+  });
+
+  it('names what stops the own label from working: no uid, or a work folder path over 200 characters', () => {
+    expect(ownLabelProblem('/home/u/work', 1000)).toBeNull();
+    expect(ownLabelProblem('/home/u/work', null)).toMatch(/no user id/);
+    expect(ownLabelProblem(`/${'a'.repeat(199)}`, 1000)).toBeNull();
+    expect(ownLabelProblem(`/${'a'.repeat(200)}`, 1000)).toMatch(/over 200 characters/);
   });
 
   it('gives each request its own session and store, also after forceRebuild', async () => {

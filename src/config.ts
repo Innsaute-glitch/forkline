@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { DEFAULT_CONFIG_PATH, DEFAULT_SYSTEM_HEADER, ENV } from './constants.js';
+import { DEFAULT_CONFIG_PATH, DEFAULT_SYSTEM_HEADER, ENV, START_FLAGS } from './constants.js';
 
 const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 const positiveInt = z.number().int().positive();
@@ -102,7 +102,13 @@ export interface Secrets {
   claudeToken: string;
 }
 
-export type Config = FileConfig & { secrets: Secrets };
+/** Settings that come from the start command, not the config file. */
+export interface StartOptions {
+  /** Send Forkline's own entrypoint label instead of the SDK's `sdk-ts`. Off unless the start flag is given. */
+  ownLabel: boolean;
+}
+
+export type Config = FileConfig & StartOptions & { secrets: Secrets };
 
 export class ConfigError extends Error {
   override name = 'ConfigError';
@@ -137,7 +143,18 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv, baseDir = proc
       configDir: expandPath(paths.configDir, baseDir),
     },
     secrets: { apiKey, claudeToken },
+    ownLabel: false,
   };
+}
+
+/** Reads the start command's arguments. Throws ConfigError on any argument it does not know. */
+export function parseStartArgs(argv: readonly string[]): StartOptions {
+  const known: readonly string[] = Object.values(START_FLAGS);
+  const unknown = argv.filter((arg) => !known.includes(arg));
+  if (unknown.length > 0) {
+    throw new ConfigError(`Unknown start argument: ${unknown.join(' ')}. Known: ${known.join(' ')}`);
+  }
+  return { ownLabel: argv.includes(START_FLAGS.ownLabel) };
 }
 
 /** Reads the file named by FORKLINE_CONFIG, or the dev config. */

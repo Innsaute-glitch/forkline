@@ -84,6 +84,35 @@ export function buildEntries(history: HistoryItem[], ctx: EntryContext): Session
   return entries;
 }
 
+/**
+ * Claude Code's temp folder for sessions run in `workDir`: `/tmp/claude-<uid>/<workDir with every
+ * non-alphanumeric as '-'>`. The subprocess gets no TMPDIR, so the root is always `/tmp`. Null
+ * where there is no uid (not POSIX). Under a non-SDK entrypoint label it makes an empty
+ * `<sessionId>/scratchpad` folder here for each session id it uses, and names it in its environment.
+ */
+export function claudeTempProjectDir(workDir: string, uid: number | null = process.getuid?.() ?? null): string | null {
+  if (uid === null) return null;
+  return `/tmp/claude-${uid}/${workDir.replace(/[^a-zA-Z0-9]/g, '-')}`;
+}
+
+/** The scratchpad path Claude Code reports for one session. If this stops matching, check 19 fails. */
+export function scratchpadPath(workDir: string, sessionId: string, uid: number | null = process.getuid?.() ?? null): string | null {
+  const dir = claudeTempProjectDir(workDir, uid);
+  return dir === null ? null : `${dir}/${sessionId}/scratchpad`;
+}
+
+/** Claude Code shortens longer folder names in a way Forkline does not reproduce. */
+const MAX_PROJECT_NAME = 200;
+
+/** Why the own label can't keep its promise on this machine, or null when it can. */
+export function ownLabelProblem(workDir: string, uid: number | null = process.getuid?.() ?? null): string | null {
+  if (uid === null) return 'no user id on this system, so the scratchpad path cannot be seeded';
+  if (workDir.length > MAX_PROJECT_NAME) {
+    return `the work folder path is over ${MAX_PROJECT_NAME} characters, so the scratchpad path cannot be seeded`;
+  }
+  return null;
+}
+
 /** What Claude Code would report itself. It compares these exactly before skipping its own text. */
 export interface SeedFacts {
   workDir: string;
@@ -94,6 +123,11 @@ export interface SeedFacts {
   today: string;
   /** Null leaves Claude Code's model line in the request. */
   identity: { modelId: string; marketingName: string; knowledgeCutoff: string } | null;
+  /**
+   * The scratchpad path Claude Code reports under a custom entrypoint label. Seeded so it does not
+   * send it as an `# Environment update`. Null leaves the snapshot without the key, as before.
+   */
+  scratchpadDirectory: string | null;
 }
 
 /**
@@ -116,6 +150,7 @@ export function buildSeedEntries(
         platform: facts.platform,
         shell: facts.shell,
         osVersion: facts.osVersion,
+        ...(facts.scratchpadDirectory === null ? {} : { scratchpadDirectory: facts.scratchpadDirectory }),
       },
     },
   ];
