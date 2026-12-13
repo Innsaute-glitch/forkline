@@ -60,8 +60,9 @@ export function buildQueryOptions(
       if (plan.resumeSessionAt !== undefined) options.resumeSessionAt = plan.resumeSessionAt;
       break;
   }
-  // Case A has no seeds to hold back the scratchpad text a custom label adds, so it keeps `sdk-ts`.
-  if (config.ownLabel && plan.case !== 'A') {
+  // Only D and E are seeded for this session id, which is what holds back the scratchpad text a
+  // custom label adds. A has no seeds and C forks under a new id, so they keep `sdk-ts`.
+  if (config.ownLabel && (plan.case === 'D' || plan.case === 'E')) {
     options.env = { ...options.env, [CLAUDE_ENV.entrypoint]: OWN_ENTRYPOINT_LABEL };
   }
   return options;

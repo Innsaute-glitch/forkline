@@ -1,12 +1,26 @@
 // Check 19: the own entrypoint label (start flag `--own-label`, wave EL).
+import { realpathSync, rmSync } from 'node:fs';
+import { claudeTempProjectDir } from '../../../src/transcript/index.js';
 import { captureRequest, flattenMessages, systemBlocks, type CapturedBody } from '../capture.js';
 import { assert, chat, expected, mustReply, quote, routerFor, system, translateChat, user, type Ctx } from '../harness.js';
 import type { Check } from './types.js';
 
 const label = (body: CapturedBody): string => /cc_entrypoint=([^;]+);/.exec(systemBlocks(body)[0] ?? '')?.[1] ?? '(none)';
-/** Everything but the billing line, which carries the label and a per-request version hash. */
-const rest = (body: CapturedBody): string =>
-  JSON.stringify({ system: systemBlocks(body).slice(1), messages: body.messages, tools: body.tools });
+/**
+ * The whole body without what is meant to differ: the label and version in the billing line, and
+ * the label and per-run ids in `metadata.user_id`.
+ */
+function rest(body: CapturedBody): string {
+  const copy = structuredClone(body) as CapturedBody & { metadata?: { user_id?: string } };
+  if (Array.isArray(copy.system) && copy.system[0]) {
+    copy.system[0].text = copy.system[0].text.replace(/cc_version=[^;]+;/, '').replace(/cc_entrypoint=[^;]+;/, '');
+  }
+  if (typeof copy.metadata?.user_id === 'string') {
+    const { cc_entrypoint: _label, session_id: _session, device_id: _device, ...kept } = JSON.parse(copy.metadata.user_id) as Record<string, unknown>;
+    copy.metadata.user_id = JSON.stringify(kept);
+  }
+  return JSON.stringify(copy);
+}
 const SCRATCHPAD = /Scratchpad directory|# Environment update/;
 
 async function capture(ctx: Ctx, ownLabel: boolean, firstMessage: 'seeded' | 'plain', history: boolean) {
@@ -17,41 +31,60 @@ async function capture(ctx: Ctx, ownLabel: boolean, firstMessage: 'seeded' | 'pl
   const t = translateChat(ctx, messages);
   const plan = await routerFor(ctx, config).route(t);
   const cap = await captureRequest(t, plan, config);
-  return { plan, body: cap.body };
+  return { plan, body: cap.body, requests: cap.requestCount };
 }
 
 export const check19: Check = {
   id: '19',
   title: 'own entrypoint label: seeded requests change only in the label, with no scratchpad text; case A keeps sdk-ts',
-  cost: 'Haiku x1, plus local captures',
+  cost: 'Haiku x2, plus local captures',
   async run(ctx) {
-    const lines: string[] = [];
-    for (const [name, history, wantCase] of [
-      ['first message', false, 'E'],
-      ['rebuilt chat', true, 'D'],
-    ] as const) {
-      const off = await capture(ctx, false, 'seeded', history);
-      const on = await capture(ctx, true, 'seeded', history);
-      assert(on.plan.case === wantCase, `${name}: routed to case ${on.plan.case}, wanted ${wantCase}`);
-      assert(label(off.body) === 'sdk-ts', `${name}: without the flag the label is ${label(off.body)}, wanted sdk-ts`);
-      const want = expected(ctx, 'forkline', 'sdk-ts');
-      assert(label(on.body) === want, `${name}: with the flag the label is ${label(on.body)}, wanted ${want}`);
-      const text = JSON.stringify(on.body.messages);
-      assert(!SCRATCHPAD.test(text), `${name}: scratchpad text is in the request: ${quote(flattenMessages(on.body).map((m) => m.text).join(' | '), 300)}`);
-      assert(rest(on.body) === rest(off.body), `${name}: the request differs beyond the label: ${quote(rest(on.body), 300)}`);
-      lines.push(`${name} (${wantCase}): only the label changed`);
+    try {
+      return await runCheck(ctx);
+    } finally {
+      // Claude Code's scratchpad folders for this suite's temp work folder. Captures bypass the runner's cleanup.
+      const projectDir = claudeTempProjectDir(realpathSync(ctx.config.paths.workDir));
+      if (projectDir !== null) rmSync(projectDir, { recursive: true, force: true });
     }
-
-    const plain = await capture(ctx, true, 'plain', false);
-    assert(plain.plan.case === 'A', `plain first message: routed to case ${plain.plan.case}, wanted A`);
-    assert(label(plain.body) === 'sdk-ts', `plain first message (case A): label is ${label(plain.body)}, wanted sdk-ts`);
-    assert(!SCRATCHPAD.test(JSON.stringify(plain.body.messages)), 'plain first message (case A): scratchpad text is in the request');
-    lines.push('case A: sdk-ts, no scratchpad');
-
-    // The real API accepts the label: one small first message on Haiku.
-    const live = { ...ctx, config: { ...ctx.config, ownLabel: true } };
-    const result = await chat(live, translateChat(live, [system('Reply with one word.'), user('Say ok.')]));
-    mustReply('live first message with the own label', result);
-    return `${lines.join('; ')}; live reply ${quote(result.text, 40)}, ${result.totalInput} input tokens`;
   },
 };
+
+async function runCheck(ctx: Ctx): Promise<string> {
+  const lines: string[] = [];
+  for (const [name, history, wantCase] of [
+    ['first message', false, 'E'],
+    ['rebuilt chat', true, 'D'],
+  ] as const) {
+    const off = await capture(ctx, false, 'seeded', history);
+    const on = await capture(ctx, true, 'seeded', history);
+    assert(on.plan.case === wantCase, `${name}: routed to case ${on.plan.case}, wanted ${wantCase}`);
+    assert(label(off.body) === 'sdk-ts', `${name}: without the flag the label is ${label(off.body)}, wanted sdk-ts`);
+    const want = expected(ctx, 'forkline', 'sdk-ts');
+    assert(label(on.body) === want, `${name}: with the flag the label is ${label(on.body)}, wanted ${want}`);
+    const text = JSON.stringify(on.body.messages);
+    assert(!SCRATCHPAD.test(text), `${name}: scratchpad text is in the request: ${quote(flattenMessages(on.body).map((m) => m.text).join(' | '), 300)}`);
+    assert(rest(on.body) === rest(off.body), `${name}: the request differs beyond the label: ${quote(rest(on.body), 300)}`);
+    assert(on.requests === off.requests, `${name}: ${on.requests} requests reached the server with the flag, ${off.requests} without`);
+    lines.push(`${name} (${wantCase}): only the label changed`);
+  }
+
+  const plain = await capture(ctx, true, 'plain', false);
+  assert(plain.plan.case === 'A', `plain first message: routed to case ${plain.plan.case}, wanted A`);
+  assert(label(plain.body) === 'sdk-ts', `plain first message (case A): label is ${label(plain.body)}, wanted sdk-ts`);
+  assert(!SCRATCHPAD.test(JSON.stringify(plain.body.messages)), 'plain first message (case A): scratchpad text is in the request');
+  lines.push('case A: sdk-ts, no scratchpad');
+
+  // The real API accepts the label and counts the same prompt the same: one small first message
+  // on Haiku without the flag, then with it.
+  const messages = [system('Reply with one word.'), user('Say ok.')];
+  const without = await chat(ctx, translateChat(ctx, messages));
+  mustReply('live first message without the flag', without);
+  const live = { ...ctx, config: { ...ctx.config, ownLabel: true } };
+  const result = await chat(live, translateChat(live, messages));
+  mustReply('live first message with the own label', result);
+  assert(
+    result.totalInput === without.totalInput,
+    `live input tokens: ${result.totalInput} with the flag, ${without.totalInput} without`,
+  );
+  return `${lines.join('; ')}; live reply ${quote(result.text, 40)}, ${result.totalInput} input tokens both ways`;
+}

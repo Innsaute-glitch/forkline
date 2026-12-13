@@ -5,7 +5,9 @@ import { bridgeError } from '../errors.js';
 import { createLogger, type Logger } from '../logger.js';
 import type { RoutePlan, RunEvent, TokenUsage, TranslatedRequest } from '../types.js';
 import { servedModelMatches } from './guard.js';
-import { removeLocalTranscript } from './local-transcript.js';
+import { realpathSync } from 'node:fs';
+import { claudeTempProjectDir } from '../transcript/index.js';
+import { removeLocalTranscript, removeScratchpadFolders } from './local-transcript.js';
 import { buildPrompt, buildQueryOptions } from './options.js';
 import {
   BUDGET_SUBTYPE,
@@ -73,6 +75,16 @@ function removeTranscript(configDir: string, sessionId: string): void {
   };
   remove();
   setTimeout(remove, LATE_WRITE_MS).unref();
+}
+
+/** Own label only: this run's scratchpad folder, and any left by runs older than the deadline. */
+function removeScratchpads(config: Config, sessionId: string): void {
+  try {
+    const projectDir = claudeTempProjectDir(realpathSync(config.paths.workDir));
+    if (projectDir !== null) removeScratchpadFolders(projectDir, config.timeouts.deadlineMs, sessionId);
+  } catch (cause) {
+    log().warn({ sessionId, error: cause instanceof Error ? cause.message : 'unknown' }, 'cannot remove scratchpad folders');
+  }
 }
 
 /**
@@ -208,6 +220,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     abort.abort();
     query?.close();
     removeTranscript(config.paths.configDir, plan.sessionId);
+    if (config.ownLabel) removeScratchpads(config, plan.sessionId);
   }
 
   if (signal.aborted) return;

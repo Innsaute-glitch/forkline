@@ -6,7 +6,8 @@ import { INJECTED_TEXT_FILLER } from '../../constants.js';
 import { createLogger } from '../../logger.js';
 import { goldenConfig, readFixture } from '../../test/helpers.js';
 import type { TranslatedRequest } from '../../types.js';
-import { createRouter, detectShell, scratchpadPath } from '../index.js';
+import { createRouter, detectShell } from '../index.js';
+import { ownLabelProblem, scratchpadPath } from '../../transcript/index.js';
 import { MemorySessionStore } from '../memory-store.js';
 
 const router = () => createRouter(goldenConfig(), createLogger('silent'));
@@ -123,6 +124,13 @@ describe('router v0', () => {
   it('builds the scratchpad path as Claude Code does: every non-alphanumeric becomes a dash (EL-2)', () => {
     expect(scratchpadPath('/home/u/.forkline-dev/work_1', 'sid', 1000)).toBe('/tmp/claude-1000/-home-u--forkline-dev-work-1/sid/scratchpad');
     expect(scratchpadPath('/w', 'sid', null)).toBeNull();
+  });
+
+  it('names what stops the own label from working: no uid, or a work folder path over 200 characters', () => {
+    expect(ownLabelProblem('/home/u/work', 1000)).toBeNull();
+    expect(ownLabelProblem('/home/u/work', null)).toMatch(/no user id/);
+    expect(ownLabelProblem(`/${'a'.repeat(199)}`, 1000)).toBeNull();
+    expect(ownLabelProblem(`/${'a'.repeat(200)}`, 1000)).toMatch(/over 200 characters/);
   });
 
   it('gives each request its own session and store, also after forceRebuild', async () => {

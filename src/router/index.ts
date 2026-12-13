@@ -9,7 +9,7 @@ import { release, type } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { Config } from '../config.js';
 import type { Logger } from '../logger.js';
-import { buildEntries, buildLiveEntry, buildSeedEntries, type SeedFacts } from '../transcript/index.js';
+import { buildEntries, buildLiveEntry, buildSeedEntries, scratchpadPath, type SeedFacts } from '../transcript/index.js';
 import type { RoutePlan, Router, TranslatedRequest } from '../types.js';
 import { MemorySessionStore } from './memory-store.js';
 
@@ -37,21 +37,6 @@ function realWorkDir(workDir: string): string {
  */
 export function detectShell(path = process.env.PATH ?? ''): string {
   return path.split(delimiter).some((dir) => dir && existsSync(join(dir, 'zsh'))) ? 'zsh' : 'bash';
-}
-
-/**
- * The scratchpad folder Claude Code names in its environment under a non-SDK entrypoint label:
- * `/tmp/claude-<uid>/<workDir with every non-alphanumeric as '-'>/<sessionId>/scratchpad`. The
- * subprocess gets no TMPDIR, so the root is always `/tmp`. Null where there is no uid (not POSIX).
- * If this ever stops matching, the scratchpad text comes back; regression check 19 catches that.
- */
-export function scratchpadPath(
-  workDir: string,
-  sessionId: string,
-  uid: number | null = process.getuid?.() ?? null,
-): string | null {
-  if (uid === null) return null;
-  return `/tmp/claude-${uid}/${workDir.replace(/[^a-zA-Z0-9]/g, '-')}/${sessionId}/scratchpad`;
 }
 
 function seedFacts(config: Config, claudeModel: string, sessionId: string): SeedFacts {
