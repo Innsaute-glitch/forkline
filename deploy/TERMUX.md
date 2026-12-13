@@ -105,6 +105,8 @@ npm start
 
 It prints a `listening` line on port 8800. Leave it running. It uses `config/forkline.dev.json`, which only listens on the phone itself.
 
+To send Forkline's own client label instead of the Agent SDK's `sdk-ts`, start it with `npm start -- --own-label` here and below. The README's "Start flag" section explains why and what it changes; it is off unless you add it.
+
 Check it from a second Termux session. Swipe from the left edge of the screen, tap **New session**, and run this with your key:
 
 ```bash
