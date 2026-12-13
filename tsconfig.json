@@ -14,5 +14,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "tools/regression/**/*.ts", "vitest.config.ts", "vitest.live.config.ts"]
+  "include": ["src/**/*.ts", "tools/regression/**/*.ts", "tools/check/**/*.ts", "vitest.config.ts", "vitest.live.config.ts"]
 }

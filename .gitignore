@@ -4,13 +4,15 @@ tools/captures/
 # Third-party repos cloned for reading only; each has its own license and history
 reference/
 
-# Machine-local Claude Code settings
+# Machine-local Claude Code settings, and agent worktrees
 .claude/settings.local.json
+.claude/worktrees/
 
 # Build output and dependencies
-node_modules/
+node_modules
 dist/
 coverage/
+.check-output/
 __pycache__/
 
 # Runtime data and secrets
@@ -20,7 +22,7 @@ __pycache__/
 *.sqlite-*
 .env
 .env.*
-secrets/
+secrets
 *.log
 
 # Internal working files, kept on disk only
@@ -28,10 +30,10 @@ plan.md
 plan-brief.md
 research-notes.md
 CLAUDE.md
-tasks/
+tasks
 notes.md
 decisions.md
-scripts/
+scripts
 .playwright-mcp/
 
 # Machine-local config (the dev and example configs are committed)
