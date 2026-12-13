@@ -47,8 +47,8 @@ function isEmptyScratchpadFolder(folder: string): boolean {
 /**
  * Removes the empty scratchpad folders Claude Code leaves under a non-SDK label (own label on), in
  * its temp folder for Forkline's workDir: `sessionId`'s at once, and any other at least
- * `olderThanMs` old. One of the two each run makes has an id Forkline never sees, so age decides:
- * with `olderThanMs` at the run deadline, no run still running can own it. Anything else is kept.
+ * `olderThanMs` old. One of the two each run makes has an id Forkline never sees, so age decides.
+ * Anything but an empty `<id>/scratchpad` folder is kept.
  */
 export function removeScratchpadFolders(projectDir: string, olderThanMs: number, sessionId?: string, now = Date.now()): void {
   let names: string[];

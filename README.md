@@ -170,7 +170,7 @@ What it changes:
 - The label, in the request's user-agent, billing line and metadata. Nothing else in the request changes.
 - Under any non-SDK label, Claude Code adds a paragraph about a scratchpad folder to its environment text. Forkline seeds that folder's path so the paragraph is not sent.
 - With `firstMessage: "plain"`, nothing can hold that paragraph back on a chat's first message, so those requests keep `sdk-ts`.
-- Claude Code also makes an empty scratchpad folder for each session under `/tmp/claude-<uid>/`. Forkline removes them: at startup, after each run, and any older than the run deadline.
+- Claude Code also makes an empty scratchpad folder for each session under `/tmp/claude-<uid>/`. Forkline removes them: at startup, after each run, and any older than an hour.
 
 With the flag, Forkline won't start if it can't seed that path: on a system without user ids, or when the work folder's full path is over 200 characters.
 

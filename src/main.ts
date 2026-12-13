@@ -29,6 +29,10 @@ mkdirSync(config.paths.configDir, { recursive: true, mode: 0o700 });
 removeAllLocalTranscripts(config.paths.configDir);
 removeStaleResumeFolders(realpathSync(config.paths.workDir));
 
+// Empty scratchpad folders from runs with --own-label, also when this start is without it.
+const scratchpadProject = claudeTempProjectDir(realpathSync(config.paths.workDir));
+if (scratchpadProject !== null) removeScratchpadFolders(scratchpadProject, 0);
+
 if (config.ownLabel) {
   // Without the seeded scratchpad path the label would add Claude Code's scratchpad text: refuse.
   const problem = ownLabelProblem(realpathSync(config.paths.workDir));
@@ -36,8 +40,6 @@ if (config.ownLabel) {
     log.fatal(`--own-label cannot be used: ${problem}`);
     process.exit(1);
   }
-  const projectDir = claudeTempProjectDir(realpathSync(config.paths.workDir));
-  if (projectDir !== null) removeScratchpadFolders(projectDir, 0);
 }
 
 if (config.ownLabel) {

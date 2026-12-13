@@ -160,7 +160,7 @@ ExecStart=/opt/forkline-node/bin/node /srv/forkline/app/dist/main.js --own-label
 ```
 then `sudo systemctl restart forkline`. The log then shows `own entrypoint label on` at startup. The empty `ExecStart=` line is needed: it clears the unit's own line first. If a later unit changes its `ExecStart`, copy the new line into the drop-in. To turn it off, delete those three lines with `sudo systemctl edit forkline` and restart. If you also added the step 11 lines, they share the same drop-in file; keep them.
 
-With the label on, Claude Code makes an empty `scratchpad` folder per session in the service's private `/tmp` (under `claude-<uid>/`). Forkline removes them after each run; one per recent request can stay for up to 10 minutes.
+With the label on, Claude Code makes an empty `scratchpad` folder per session in the service's private `/tmp` (under `claude-<uid>/`). Forkline removes them after each run and at startup; one per recent request can stay for up to an hour.
 
 **A reply stops with "the provider stopped the response because of a content_filter".** Look for:
 ```

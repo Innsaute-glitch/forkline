@@ -21,6 +21,14 @@ function rest(body: CapturedBody): string {
   }
   return JSON.stringify(copy);
 }
+/** Headers that change per request or per run, and the label inside the user-agent. */
+const VOLATILE_HEADERS = new Set(['content-length', 'host', 'connection', 'x-claude-code-session-id', 'x-client-request-id', 'x-stainless-retry-count', 'x-stainless-timeout']);
+function headerRest(headers: Record<string, string | string[] | undefined>): string {
+  const kept = Object.entries(headers)
+    .filter(([name]) => !VOLATILE_HEADERS.has(name))
+    .map(([name, value]) => [name, name === 'user-agent' ? String(value).replace(/\(external, [^,)]+/, '(external, <label>') : value]);
+  return JSON.stringify(kept.sort(([a], [b]) => String(a).localeCompare(String(b))));
+}
 const SCRATCHPAD = /Scratchpad directory|# Environment update/;
 
 async function capture(ctx: Ctx, ownLabel: boolean, firstMessage: 'seeded' | 'plain', history: boolean) {
@@ -31,7 +39,7 @@ async function capture(ctx: Ctx, ownLabel: boolean, firstMessage: 'seeded' | 'pl
   const t = translateChat(ctx, messages);
   const plan = await routerFor(ctx, config).route(t);
   const cap = await captureRequest(t, plan, config);
-  return { plan, body: cap.body, requests: cap.requestCount };
+  return { plan, body: cap.body, headers: cap.headers, requests: cap.requestCount };
 }
 
 export const check19: Check = {
@@ -64,6 +72,9 @@ async function runCheck(ctx: Ctx): Promise<string> {
     const text = JSON.stringify(on.body.messages);
     assert(!SCRATCHPAD.test(text), `${name}: scratchpad text is in the request: ${quote(flattenMessages(on.body).map((m) => m.text).join(' | '), 300)}`);
     assert(rest(on.body) === rest(off.body), `${name}: the request differs beyond the label: ${quote(rest(on.body), 300)}`);
+    assert(headerRest(on.headers) === headerRest(off.headers), `${name}: the request headers differ beyond the label: ${quote(headerRest(on.headers), 300)}`);
+    const agent = String(on.headers['user-agent']);
+    assert(agent.includes(`(external, ${want},`), `${name}: user-agent is ${quote(agent)}, wanted the ${want} label`);
     assert(on.requests === off.requests, `${name}: ${on.requests} requests reached the server with the flag, ${off.requests} without`);
     lines.push(`${name} (${wantCase}): only the label changed`);
   }
