@@ -91,6 +91,20 @@ describe('buildQueryOptions', () => {
     expect(build(plan({ case: 'D', resume: 's1' })).env?.[name]).toBeUndefined();
   });
 
+  it('sets the own entrypoint label only when on, overwriting an inherited one, and never for case A (EL-1, EL-3)', () => {
+    const name = 'CLAUDE_CODE_ENTRYPOINT';
+    const parentEnv = { PATH: '/bin', [name]: 'sdk-cli' };
+    const run = (on: boolean, p: RoutePlan) =>
+      buildQueryOptions(translated(), p, { ...goldenConfig(), ownLabel: on }, abort, parentEnv).env?.[name];
+    const cases = [plan({ case: 'A' }), plan({ case: 'D', resume: 's1' }), plan({ case: 'E', resume: 's1' })];
+    // Off: the allow-list keeps the inherited label out, so the SDK sets its own.
+    for (const p of cases) expect(run(false, p)).toBeUndefined();
+    expect(run(true, plan({ case: 'D', resume: 's1' }))).toBe('forkline');
+    expect(run(true, plan({ case: 'E', resume: 's1' }))).toBe('forkline');
+    // Case A has no seeds to hold back the scratchpad text, so it keeps the SDK's label.
+    expect(run(true, plan({ case: 'A' }))).toBeUndefined();
+  });
+
   it('sets the fixed options and never fallbackModel', () => {
     const o = build(plan({ case: 'D', resume: 's1' }));
     expect(o).toMatchObject({

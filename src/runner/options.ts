@@ -2,7 +2,7 @@
 import type { Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.js';
 import { toContent } from '../transcript/index.js';
-import { CLAUDE_ENV, REPLY_BUDGET_USD } from '../constants.js';
+import { CLAUDE_ENV, OWN_ENTRYPOINT_LABEL, REPLY_BUDGET_USD } from '../constants.js';
 import type { RoutePlan, TranslatedRequest } from '../types.js';
 import { buildSubprocessEnv } from './env.js';
 
@@ -59,6 +59,10 @@ export function buildQueryOptions(
       options.forkSession = true;
       if (plan.resumeSessionAt !== undefined) options.resumeSessionAt = plan.resumeSessionAt;
       break;
+  }
+  // Case A has no seeds to hold back the scratchpad text a custom label adds, so it keeps `sdk-ts`.
+  if (config.ownLabel && plan.case !== 'A') {
+    options.env = { ...options.env, [CLAUDE_ENV.entrypoint]: OWN_ENTRYPOINT_LABEL };
   }
   return options;
 }

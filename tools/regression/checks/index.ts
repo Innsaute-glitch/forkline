@@ -4,12 +4,13 @@ import { check8, check9, check10, makeCheck11 } from './content.js';
 import { check12, check15, check16, check6, check7 } from './session.js';
 import { check17 } from './first-message.js';
 import { check18 } from './output-limit.js';
+import { check19 } from './own-label.js';
 import type { Check } from './types.js';
 
-/** Checks 1 to 18, in order. */
+/** Checks 1 to 19, in order. */
 export function allChecks(options: { recordBaseline: boolean }): Check[] {
   return [
     check1, check2, check3, check4, check5, check6, check7, check8, check9, check10,
-    makeCheck11(options), check12, check13, check14, check15, check16, check17, check18,
+    makeCheck11(options), check12, check13, check14, check15, check16, check17, check18, check19,
   ];
 }

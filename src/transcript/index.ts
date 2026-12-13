@@ -94,6 +94,11 @@ export interface SeedFacts {
   today: string;
   /** Null leaves Claude Code's model line in the request. */
   identity: { modelId: string; marketingName: string; knowledgeCutoff: string } | null;
+  /**
+   * The scratchpad path Claude Code reports under a custom entrypoint label. Seeded so it does not
+   * send it as an `# Environment update`. Null leaves the snapshot without the key, as before.
+   */
+  scratchpadDirectory: string | null;
 }
 
 /**
@@ -116,6 +121,7 @@ export function buildSeedEntries(
         platform: facts.platform,
         shell: facts.shell,
         osVersion: facts.osVersion,
+        ...(facts.scratchpadDirectory === null ? {} : { scratchpadDirectory: facts.scratchpadDirectory }),
       },
     },
   ];

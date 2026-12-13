@@ -1,5 +1,6 @@
 import { mkdirSync, realpathSync } from 'node:fs';
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, loadConfig, parseStartArgs } from './config.js';
+import { OWN_ENTRYPOINT_LABEL } from './constants.js';
 import { buildServer } from './http/server.js';
 import { createLogger } from './logger.js';
 import { createRouter } from './router/index.js';
@@ -10,7 +11,7 @@ const log = createLogger();
 
 let config;
 try {
-  config = loadConfig();
+  config = { ...loadConfig(), ...parseStartArgs(process.argv.slice(2)) };
 } catch (error) {
   // ConfigError lists every problem and never includes secret values.
   if (error instanceof ConfigError) {
@@ -26,6 +27,15 @@ mkdirSync(config.paths.configDir, { recursive: true, mode: 0o700 });
 // Anything left here came from a crash; nothing is running yet.
 removeAllLocalTranscripts(config.paths.configDir);
 removeStaleResumeFolders(realpathSync(config.paths.workDir));
+
+if (config.ownLabel) {
+  // First messages on the plain route (case A) keep the SDK's label: nothing there can hold back
+  // the scratchpad text a custom label adds.
+  log.info(
+    { entrypointLabel: OWN_ENTRYPOINT_LABEL, plainFirstMessagesKeepSdkLabel: config.firstMessage === 'plain' },
+    'own entrypoint label on',
+  );
+}
 
 const router = createRouter(config, log);
 const app = buildServer({ config, log, router, run });

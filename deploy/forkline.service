@@ -25,6 +25,7 @@ Environment=TZ=UTC
 # FORKLINE_API_KEY and FORKLINE_CLAUDE_TOKEN. Root-owned, mode 0600; systemd reads it before dropping privileges.
 EnvironmentFile=/etc/forkline/forkline.env
 
+# Add --own-label at the end to send Forkline's own client label (README, Start flag).
 ExecStart=/opt/forkline-node/bin/node /srv/forkline/app/dist/main.js
 Restart=on-failure
 RestartSec=5

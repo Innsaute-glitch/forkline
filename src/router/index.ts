@@ -39,10 +39,26 @@ export function detectShell(path = process.env.PATH ?? ''): string {
   return path.split(delimiter).some((dir) => dir && existsSync(join(dir, 'zsh'))) ? 'zsh' : 'bash';
 }
 
-function seedFacts(config: Config, claudeModel: string): SeedFacts {
+/**
+ * The scratchpad folder Claude Code names in its environment under a non-SDK entrypoint label:
+ * `/tmp/claude-<uid>/<workDir with every non-alphanumeric as '-'>/<sessionId>/scratchpad`. The
+ * subprocess gets no TMPDIR, so the root is always `/tmp`. Null where there is no uid (not POSIX).
+ * If this ever stops matching, the scratchpad text comes back; regression check 19 catches that.
+ */
+export function scratchpadPath(
+  workDir: string,
+  sessionId: string,
+  uid: number | null = process.getuid?.() ?? null,
+): string | null {
+  if (uid === null) return null;
+  return `/tmp/claude-${uid}/${workDir.replace(/[^a-zA-Z0-9]/g, '-')}/${sessionId}/scratchpad`;
+}
+
+function seedFacts(config: Config, claudeModel: string, sessionId: string): SeedFacts {
   const model = config.models.find((candidate) => candidate.claudeModel === claudeModel);
+  const workDir = realWorkDir(config.paths.workDir);
   return {
-    workDir: realWorkDir(config.paths.workDir),
+    workDir,
     platform: process.platform,
     shell: detectShell(),
     osVersion: `${type()} ${release()}`,
@@ -51,6 +67,8 @@ function seedFacts(config: Config, claudeModel: string): SeedFacts {
       model?.marketingName && model.knowledgeCutoff
         ? { modelId: claudeModel, marketingName: model.marketingName, knowledgeCutoff: model.knowledgeCutoff }
         : null,
+    // Only the own label makes Claude Code report a scratchpad; without it the snapshot stays as it was.
+    scratchpadDirectory: config.ownLabel ? scratchpadPath(workDir, sessionId) : null,
   };
 }
 
@@ -73,7 +91,7 @@ export function createRouter(config: Config, _log: Logger): Router {
       const entries = buildEntries(translated.history, ctx);
       const seeds = buildSeedEntries(
         entries.at(-1)?.uuid ?? null,
-        seedFacts(config, translated.claudeModel),
+        seedFacts(config, translated.claudeModel, sessionId),
         ctx,
       );
       const live = caseE ? [buildLiveEntry(seeds.at(-1)?.uuid ?? null, translated.livePrompt, ctx)] : [];

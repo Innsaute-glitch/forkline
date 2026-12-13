@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, isAllowedListenHost, parseConfig } from '../config.js';
+import { ConfigError, isAllowedListenHost, parseConfig, parseStartArgs } from '../config.js';
 import { DEFAULT_SYSTEM_HEADER } from '../constants.js';
 import { goldenConfig, readFixture, TEST_ENV } from './helpers.js';
 
@@ -16,6 +16,14 @@ describe('config', () => {
     expect(config.limits.bodyBytes).toBe(10 * 1024 * 1024);
     expect(config.debug.captureBodies).toBe(false);
     expect(config.secrets.apiKey).toBe(TEST_ENV.FORKLINE_API_KEY);
+  });
+
+  it('leaves the own entrypoint label off; only --own-label turns it on, and unknown arguments stop startup (EL-1)', () => {
+    expect(goldenConfig().ownLabel).toBe(false);
+    expect(parseStartArgs([])).toEqual({ ownLabel: false });
+    expect(parseStartArgs(['--own-label'])).toEqual({ ownLabel: true });
+    expect(() => parseStartArgs(['--own-lable'])).toThrow(ConfigError);
+    expect(() => parseStartArgs(['--own-label', 'extra'])).toThrow(/Unknown start argument: extra/);
   });
 
   it('expands ~ in paths', () => {
