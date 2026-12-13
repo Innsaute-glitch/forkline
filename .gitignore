@@ -30,10 +30,10 @@ plan.md
 plan-brief.md
 research-notes.md
 CLAUDE.md
-/tasks
+tasks
 notes.md
 decisions.md
-/scripts
+scripts
 .playwright-mcp/
 
 # Machine-local config (the dev and example configs are committed)

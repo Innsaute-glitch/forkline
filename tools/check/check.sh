@@ -6,19 +6,20 @@
 #                                  build still run in full)
 # Every step runs even when an earlier one fails. Only failures are printed, then PASS or FAIL.
 # The full output goes to .check-output/last.txt in the checkout it runs in.
-# A machine-wide lock makes parallel runs (one per agent worktree) queue instead of competing.
+# A machine-wide lock (per user) makes parallel runs, one per agent worktree, queue instead of competing.
 set -u
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root" || exit 2
 out_dir="$root/.check-output"
 mkdir -p "$out_dir"
 out="$out_dir/last.txt"
-lock="${FORKLINE_CHECK_LOCK:-/tmp/forkline-check.lock}"
+lock="${FORKLINE_CHECK_LOCK:-/tmp/forkline-check-$(id -u).lock}"
 
-exec 9>"$lock"
-if ! flock -n 9; then
-  echo "check: another check holds $lock; waiting"
-  flock 9
+# Re-run this script under the lock. `flock -o` holds it in the flock process only, so a child that
+# outlives the check (a stray subprocess) can never keep it.
+if [ -z "${FORKLINE_CHECK_LOCKED:-}" ]; then
+  flock -n "$lock" true || echo "check: another check holds $lock; waiting"
+  FORKLINE_CHECK_LOCKED=1 exec flock -o "$lock" bash "$0" "$@"
 fi
 
 if [ ! -d node_modules ]; then
@@ -54,6 +55,7 @@ step unit '(FAIL|×|✗) |AssertionError|Error:|Test Files|Tests ' npx vitest ru
 step build 'error TS|error:' npx tsc -p tsconfig.build.json
 
 if [ ${#failed[@]} -eq 0 ]; then
+  if [ $# -gt 0 ]; then echo "PASS, unit tests narrowed to: $* (full output: .check-output/last.txt)"; exit 0; fi
   echo "PASS (full output: .check-output/last.txt)"
   exit 0
 fi

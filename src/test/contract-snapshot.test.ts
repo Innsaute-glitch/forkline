@@ -1,8 +1,10 @@
 // Contract snapshot: every name and fixed text in src/constants.ts and every error status in
 // src/errors.ts, pinned in fixtures/contract/snapshot.json. Other systems rely on these (clients read
 // the headers and error codes, the model sees the fixed text), so a change fails `check` unless a
-// line in tasks/approved-changes/*.tsv approves that exact item:
-//   contract <TAB> * <TAB> <item, exactly as this test names it> <TAB> <the decisions.md line>
+// line in tasks/approved-changes/*.tsv approves that exact item with its exact new value:
+//   contract <TAB> * <TAB> <item>=<new value, as in the failure line> <TAB> <the decisions.md line>
+// e.g. `constants.ADJUSTMENT.toolsIgnored="tools-dropped"`; a removed item is `<item>=(removed)`.
+// Name and value both: a stale approval, or one from another task, cannot cover a different change.
 // After an approved change is merged and the baseline moves, the orchestrator rewrites the snapshot:
 //   UPDATE_CONTRACT_SNAPSHOT=1 npx vitest run src/test/contract-snapshot.test.ts
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -58,12 +60,14 @@ describe('contract snapshot', () => {
     }
     const pinned = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Record<string, string>;
     const approved = approvals();
-    // Exact item names only: a partial match could switch the comparison off for many items.
-    const isApproved = (item: string): boolean => approved.some((approval) => approval.item === item);
+    // Exact `item=value` only: a partial match could switch the comparison off for many items.
+    const isApproved = (change: string): boolean => approved.some((approval) => approval.item === change);
     const unapproved: string[] = [];
     for (const item of [...new Set([...Object.keys(pinned), ...Object.keys(current)])].sort()) {
-      if (pinned[item] === current[item] || isApproved(item)) continue;
-      unapproved.push(`${item}: ${pinned[item] ?? '(new)'} → ${current[item] ?? '(removed)'}`);
+      if (pinned[item] === current[item]) continue;
+      const change = `${item}=${current[item] ?? '(removed)'}`;
+      if (isApproved(change)) continue;
+      unapproved.push(`${change}   (was ${pinned[item] ?? '(new)'})`);
     }
     expect(unapproved, 'contract items changed without a line in tasks/approved-changes/').toEqual([]);
   });
