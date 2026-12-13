@@ -95,4 +95,4 @@ export const DEFAULT_CONFIG_PATH = 'config/forkline.dev.json';
 export const REPLY_BUDGET_USD = 1e-9;
 
 /** Pinned engine, shown on /health. Must match package.json. */
-export const SDK_VERSION = '0.3.345';
+export const SDK_VERSION = '0.3.346';
