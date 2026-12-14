@@ -6,12 +6,13 @@ Read this first if you are a new session or a new agent. It should be enough to 
 
 ## Current state
 
-Last updated 2026-12-13.
+Last updated 2026-12-14.
 
 - **Status:** v0 is finished and passed a real phone test through Lumiverse on Sonnet 5.5: edits, swipes, continue, stop mid-reply, reasoning display, cache reads and system prompt changes. That test was on engine 0.3.318 and has not been repeated since.
 - **Own entrypoint label (2026-12-13):** start flag `--own-label`, off by default. Merged into `main` (f35ae3e) after three verifier rounds (last: no concerns): 319 unit tests pass, and regression checks 9, 11, 17 and the new 19 pass (19 makes one live Haiku call without and one with the label: 112 input tokens both ways). See Open items.
-- **Wave tooling (2026-12-13):** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` (local). Branch `wave-tooling`.
-- **Tests at last run (2026-12-13, engine 0.3.346):** 313 unit tests and 9 live tests passing. Regression: 17 of 18 passed. Check 11 failed only on the billing line's version number (input tokens unchanged: first message 112, rebuilt 124), and its baseline was recorded again. Check 13 served 11 models as requested (the 3 Fable models skipped for credits). On 2026-12-12 (engine 0.3.345) Haiku 4.5 once answered "No." instead of recalling the password in check 13, then recalled it 8 of 8 times, so that was the model.
+- **Wave tooling (2026-12-13):** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` (local). Merged into `main` (988fa65) and pushed; the merged branches are deleted.
+- **Unit tests (2026-12-14):** `npm run check` passes: 349 unit tests in 18 files, typecheck and build. That is the 319 from the own label plus 30 contract-snapshot and seam tests from the wave tooling. No live calls since 2026-12-13.
+- **Live tests at last run (2026-12-13, engine 0.3.346, before the own label):** 9 live tests passing. Regression: 17 of 18 passed. Check 11 failed only on the billing line's version number (input tokens unchanged: first message 112, rebuilt 124), and its baseline was recorded again. Check 13 served 11 models as requested (the 3 Fable models skipped for credits). On 2026-12-12 (engine 0.3.345) Haiku 4.5 once answered "No." instead of recalling the password in check 13, then recalled it 8 of 8 times, so that was the model.
 - **Engine:** Agent SDK 0.3.346, which bundles Claude Code 2.1.346. The pin is exact. Upgraded from 0.3.345 on 2026-12-13 to stay current; nothing in it was needed. A local capture of first-message, rebuilt and case A chats showed the same messages, system blocks, tools and request count as 2.1.345. Only the billing line's version, the user-agent and a new `cc_entrypoint` field in the request's `metadata.user_id` changed; that field is not prompt text and costs no tokens. One fix may help on the VPS: an API refusal for another reason, such as a blocked IP address, no longer looks like a sign-in failure, so it should stop showing as `auth-failed` ("Claude Code is not signed in"). Not seen live. Before that: 0.3.345 was taken for the 2.1.339 fix of the first message after a resume sometimes being sent, and counted, twice.
 - **Models:** Opus 4.5 retires on 2027-01-22. Remove it from the configs then.
 - **Not done yet:** the VPS deployment. `deploy/` has never run on a real server.
@@ -46,7 +47,9 @@ These are gitignored and exist only on the owner's machine. A fresh clone doesn'
 | `plan.md` | The full contract and task history |
 | `plan-brief.md` | Decisions and measurements. Section 18 is the most current |
 | `research-notes.md` | The original research log. Contains private details |
-| `notes.md`, `tasks/` | Agent questions, task plans and reports |
+| `notes.md`, `tasks/` | Agent questions, task plans and reports, the task log, bug findings and contract approvals |
+| `decisions.md` | One dated line per owner decision not in `plan.md` |
+| `scripts/` | `log.sh`, which appends a line to `tasks/log.tsv` |
 | `secrets/forkline.env` | `FORKLINE_API_KEY` and `FORKLINE_CLAUDE_TOKEN`. Never print it |
 | `tools/captures/` | Private chat captures. Never open it |
 | `reference/` | Cloned reference projects. Never open `reference/SillyTavern-ClaudeSubscription/`, which is AGPL. `reference/Lumiverse/` is read-only, for checking client behaviour; copy nothing |
@@ -217,7 +220,7 @@ Don't reopen these without new evidence.
   - *Output limit: built 2026-12-12 as the budget ending* (see Rules the code must keep). Measured first: no switch; `UserPromptSubmit` doesn't fire for continuations; each continuation is a new request with a hidden `Output token limit hit. Resume directly…` reminder (4 requests per cut reply); abort doesn't stop them; SIGKILL at the cut is a race (wins on an idle host, lost 0/15 with Forkline's process starved). `maxBudgetUsd: 1e-9` gave 1 request in every offline run (idle, CPU-loaded, pinned, starved) and live on Haiku (`num_turns` 1 against 4). Lumiverse saves the partial text and shows its output-limit notice on `length`.
   - *Output limit, earlier note (2.1.322).* No switch stops the three auto-continues. The first cut-off shows as a `message_delta` with `stop_reason: "max_tokens"` before any continuation, so the runner could stop there and report `length`. Measured on Haiku: an abort at that point is not instant, and Claude Code still streamed about 2 s of a continuation, so the runner must stop reading rather than rely on the abort.
   - *Re-measured on 2.1.345 (2026-12-11): still works.* Local captures match the plan's table: one request, `user` then the fillers, no environment text, no side requests, `/help` as written, Haiku 4.5 folding as before, and the store unchanged after the run. Live on Haiku 5.5: 112, 123 and 109 input tokens (against 455 on case A today), `num_turns` 1.
-  - *Plan.* `plan.md` (gitignored) holds the plan for these items, contract version 9. D1 (first-message route) is built. D2/D3 (cut-off replies) are built with the budget ending. D4 and D5 (images) are open. The v0 plan is `tasks/plan-v0.md`.
+  - *Plan.* `plan.md` (gitignored) holds the plan for these items, contract version 11. D1 (first-message route) is built. D2/D3 (cut-off replies) are built with the budget ending. D4 and D5 (images) are open. The v0 plan is `tasks/plan-v0.md`.
   - *No way found:* sampling parameters, and resuming inside an assistant reply.
 - **The idle timer** keeps running while a slow client holds the stream, so a stall over 90 s would report `no output from Claude Code`.
 - **Unused code left in place:** the `retention` config, `lockKey` and the limiter's lock path, the B and C route cases, and `router.record`.
