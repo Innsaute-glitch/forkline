@@ -31,19 +31,16 @@ const fileSchema = z
           claudeModel: z.string().min(1),
           /** Model's output ceiling, used to report max-tokens-capped. */
           maxOutputTokens: positiveInt.optional(),
-          /**
-           * Claude Code's own name and cutoff for this model. Both must match exactly for its
-           * model line to be replaced; without them that line stays in the request.
-           */
-          marketingName: z.string().min(1).optional(),
           /** Claude Code folds system entries into the user message for this model. */
           foldsSystemMessages: z.boolean().optional(),
-          knowledgeCutoff: z.string().min(1).optional(),
           /**
            * Pass the client's own tools to this model. Set only for models tested with tools;
            * elsewhere tools are ignored and reported.
            */
           clientTools: z.boolean().optional(),
+          /** No longer used. Accepted so that older config files still load. */
+          marketingName: z.unknown().optional(),
+          knowledgeCutoff: z.unknown().optional(),
         }),
       )
       .min(1),
@@ -52,20 +49,19 @@ const fileSchema = z
     thinkingDisplay: z.enum(['summarized', 'omitted']).default('summarized'),
     defaultEffort: effort.default('medium'),
     adjustments: z.enum(['report', 'reject']).default('report'),
-    /** "seeded": a first message is seeded like a rebuilt chat (case E). "plain": case A, the fallback. */
+    /**
+     * How the latest message reaches Claude Code, on every chat. "seeded": stored with the rest of
+     * the chat (case E). "plain": sent as a prompt (cases A and D), the fallback; client tools are
+     * off with it.
+     */
     firstMessage: z.enum(['seeded', 'plain']).default('seeded'),
     /**
      * "stop": a reply that reaches max_tokens ends there, after one request, as `length`.
      * "continue": Claude Code's own continuations (up to three more requests), then an error.
      */
     outputLimit: z.enum(['stop', 'continue']).default('stop'),
-    retention: z
-      .strictObject({
-        forkTtlMinutes: positiveInt.default(60),
-        headTtlDays: positiveInt.default(7),
-        sweepIntervalMinutes: positiveInt.default(10),
-      })
-      .prefault({}),
+    /** No longer used. Accepted so that older config files still load. */
+    retention: z.unknown().optional(),
     concurrency: z
       .strictObject({
         maxActive: positiveInt.default(2),

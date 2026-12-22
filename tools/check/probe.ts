@@ -4,7 +4,7 @@
 //   tsx tools/check/probe.ts --root <checkout> --fixtures <dir> --work <dir> --out <file> [--no-wire]
 // Modules are imported from --root by path; only types come from this checkout. The wire layer
 // uses the dummy-token capture in tools/regression/capture.ts: nothing leaves 127.0.0.1.
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Config } from '../../src/config.js';
@@ -185,7 +185,7 @@ function optionsView(options: Record<string, unknown>): unknown {
 async function probeRouteAndOptions(m: Modules, translated: Map<string, TranslateResult>): Promise<void> {
   for (const variant of VARIANTS) {
     const config = makeConfig(m, variant, 'scope-probe-token', join(args.work, '..', 'claude-config'));
-    const router = m.router.createRouter(config, m.logger.createLogger('silent'));
+    const router = m.router.createRouter(config);
     for (const [name, result] of translated) {
       if (!result.ok) continue;
       const t = result.value;
@@ -202,7 +202,7 @@ async function probeRouteAndOptions(m: Modules, translated: Map<string, Translat
       observe(`route|${name}|${variant.name}`, `src/router route() · ${where}`, planView);
       observe(
         `seeds|${name}|${variant.name}`,
-        `src/transcript buildEntries()/buildSeedEntries()/buildLiveEntry() via route() · ${where}`,
+        `src/transcript buildEntries()/buildLiveEntry() via route() · ${where}`,
         entries,
       );
       await attempt(`options|${name}|${variant.name}`, `src/runner/options.ts buildQueryOptions() (env: src/runner/env.ts) · ${where}`, () =>
@@ -246,7 +246,7 @@ async function probeHttp(m: Modules): Promise<void> {
   const log = m.logger.createLogger('silent');
   const route = async (key: string, area: string, payload: unknown, eventsName: string, auth = true): Promise<void> => {
     const events = readJson<RunEvent[]>(`run-events/${eventsName}.json`);
-    const app = m.server.buildServer({ config, log, router: m.router.createRouter(config, log), run: () => fromArray(events) });
+    const app = m.server.buildServer({ config, log, router: m.router.createRouter(config), run: () => fromArray(events) });
     await attempt(key, area, async () => {
       const res = await app.inject({
         method: 'POST',
@@ -298,7 +298,7 @@ async function probeWire(m: Modules, translated: Map<string, TranslateResult>): 
     // A config dir per job, named the same in both trees, so jobs can run side by side.
     const config = makeConfig(m, job.variant, capture.DUMMY_TOKEN, join(args.work, '..', 'claude-config', `wire-${index}`));
     try {
-      const plan = await m.router.createRouter(config, m.logger.createLogger('silent')).route(job.t);
+      const plan = await m.router.createRouter(config).route(job.t);
       const cap = await capture.captureRequest(job.t, plan, config);
       const body = structuredClone(cap.body) as Record<string, unknown> & { metadata?: { user_id?: string } };
       if (typeof body.metadata?.user_id === 'string') {
@@ -326,17 +326,13 @@ async function probeWire(m: Modules, translated: Map<string, TranslateResult>): 
       }
     }),
   );
-  // Folders Claude Code makes under /tmp/claude-<uid>/ for this work dir (the own label adds them).
-  try {
-    const dir = m.transcript.claudeTempProjectDir(args.work);
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  } catch {
-    /* older trees have no such helper */
-  }
 }
 
 async function main(): Promise<void> {
   mkdirSync(args.work, { recursive: true });
+  // The SDK's temp files go away with the run folder.
+  process.env.TMPDIR = join(args.work, '..', 'tmp');
+  mkdirSync(process.env.TMPDIR, { recursive: true });
   const m = await loadModules();
   probeContract(m);
   const config = makeConfig(m, VARIANTS[0]!, 'scope-probe-token', join(args.work, '..', 'claude-config'));

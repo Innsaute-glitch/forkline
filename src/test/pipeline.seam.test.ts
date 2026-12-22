@@ -26,8 +26,6 @@ function translated(name: string, config = goldenConfig()): TranslatedRequest {
   return result.value;
 }
 
-const isFirstMessage = (t: TranslatedRequest): boolean => !t.history.some((item) => item.role !== 'system');
-
 function streamContext(): StreamContext {
   return { ...readFixture<Omit<StreamContext, 'onStopMatched' | 'onDone'>>('golden/stream-context.json'), onStopMatched: () => {}, onDone: () => {} };
 }
@@ -38,10 +36,9 @@ describe('translate → route → query options', () => {
       it(`${name}, firstMessage ${firstMessage}`, async () => {
         const config = { ...goldenConfig(), firstMessage };
         const t = translated(name, config);
-        const plan = await createRouter(config, log).route(t);
-        const expectedCase = firstMessage === 'plain' && t.history.length === 0 ? 'A' : isFirstMessage(t) && firstMessage === 'seeded' ? 'E' : 'D';
+        const plan = await createRouter(config).route(t);
+        const expectedCase = firstMessage === 'seeded' ? 'E' : t.history.length === 0 ? 'A' : 'D';
         expect(plan.case).toBe(expectedCase);
-        expect(plan.lockKey).toBeNull();
 
         const stored = await plan.sessionStore.load({ projectKey: '', sessionId: plan.sessionId });
         const options = buildQueryOptions(t, plan, config, new AbortController(), {});
@@ -53,12 +50,10 @@ describe('translate → route → query options', () => {
 
         const prompt = buildPrompt(t, plan);
         if (plan.case === 'A') {
-          expect(plan.resume).toBeUndefined();
           expect(options.sessionId).toBe(plan.sessionId);
           expect(options).not.toHaveProperty('resume');
         } else {
-          expect(plan.resume).toBe(plan.sessionId);
-          expect(options.resume).toBe(plan.resume);
+          expect(options.resume).toBe(plan.sessionId);
           expect(options).not.toHaveProperty('sessionId');
           expect(stored?.length ?? 0).toBeGreaterThan(0);
         }
@@ -103,10 +98,9 @@ describe('HTTP request through the real translator, router and stream, with a fa
       const app = buildServer({
         config,
         log,
-        router: createRouter(config, log),
+        router: createRouter(config),
         run: (input) => {
           seen.push(input.plan.case);
-          expect(input.plan.resume).toBe(input.plan.sessionId);
           return fromArray(events);
         },
       });
@@ -119,7 +113,7 @@ describe('HTTP request through the real translator, router and stream, with a fa
       });
       await app.close();
       expect(res.statusCode).toBe(200);
-      expect(seen).toEqual(['D']);
+      expect(seen).toEqual(['E']);
       const t = translated('edit', config);
       expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe(adjustmentsHeader(t.adjustments));
       const text = events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join('');
@@ -154,7 +148,7 @@ describe('an agent step that ends on tool results, through every layer', () => {
     const app = buildServer({
       config,
       log,
-      router: createRouter(config, log),
+      router: createRouter(config),
       run: (input) =>
         (async function* () {
           const { plan, translated: t } = input;
@@ -176,7 +170,7 @@ describe('an agent step that ends on tool results, through every layer', () => {
     });
     await app.close();
     expect(res.statusCode).toBe(200);
-    expect(types).toEqual(['user', 'assistant', 'user', 'attachment', 'attachment', 'user']);
+    expect(types).toEqual(['user', 'assistant', 'user', 'user']);
     expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe(
       'environment-block-replaced,parallel_tool_calls-ignored,reasoning-replay-ignored,system-header-added,tool-results-note-added,tools-normalized',
     );

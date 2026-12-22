@@ -3,7 +3,7 @@ import { ADJUSTMENT, HANDLED_FIELDS, ignoredField } from '../constants.js';
 import { bridgeError } from '../errors.js';
 import type { ChatRequest, ClientTool, EffortLevel, RequestParams } from '../types.js';
 import type { Result } from './messages.js';
-import { resolveTools, toolsActive } from './tools.js';
+import { modelFor, resolveTools, toolsActive } from './tools.js';
 
 const fail = (message: string): { ok: false; error: ReturnType<typeof bridgeError> } => ({
   ok: false,
@@ -30,10 +30,9 @@ export function resolveParams(request: ChatRequest, config: Config): Result<Reso
   // model
   const requestedModel = request.model;
   if (isSet(requestedModel) && typeof requestedModel !== 'string') return fail('model must be a string');
-  const known = config.models.find((model) => model.id === requestedModel);
-  const model = known ?? config.models.find((entry) => entry.id === config.defaultModel);
+  const model = modelFor(request, config);
   if (!model) throw new Error('config.defaultModel is not in config.models'); // config validation prevents this
-  if (!known) adjustments.add(ADJUSTMENT.modelDefaulted);
+  if (model.id !== requestedModel) adjustments.add(ADJUSTMENT.modelDefaulted);
   const responseModel =
     typeof requestedModel === 'string' && requestedModel !== '' ? requestedModel : config.defaultModel;
 

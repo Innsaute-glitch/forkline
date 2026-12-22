@@ -10,7 +10,7 @@ import { run } from '../run.js';
 type Msg = Record<string, unknown>;
 const MODEL = 'claude-sonnet-5-5';
 const tools: ClientTool[] = ['roll', 'read'].map((name) => ({ name, description: 'd', inputSchema: { type: 'object', 'x-kept': 1 } }));
-const plan: RoutePlan = { case: 'D', sessionId: 'sid', resume: 'sid', lockKey: null, sessionStore: { append: async () => {}, load: async () => null } };
+const plan: RoutePlan = { case: 'D', sessionId: 'sid', sessionStore: { append: async () => {}, load: async () => null } };
 const translated = (over: Partial<TranslatedRequest> = {}): TranslatedRequest => ({
   ...readFixture<TranslatedRequest>('golden/translated/greeting-lorebook.json'), tools, ...over,
 });
@@ -23,7 +23,7 @@ const json = (index: number, partial_json: string) => ev({ type: 'content_block_
 const text = (value: string) => ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: value } });
 const stop = (index: number) => ev({ type: 'content_block_stop', index });
 const end = (stop_reason: string | null) => ev({ type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 9 } });
-const budget: Msg = { type: 'result', subtype: 'error_max_budget_usd', is_error: true, stop_reason: null, errors: ['Reached maximum budget'], usage: {} };
+const budget: Msg = { type: 'result', subtype: 'error_max_budget_usd', is_error: true, stop_reason: null, errors: ['Reached maximum budget'], usage: {}, modelUsage: { [MODEL]: { inputTokens: 2, outputTokens: 9, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } };
 
 async function events(script: Msg[], t = translated()): Promise<{ events: RunEvent[]; read: number }> {
   let read = 0;
@@ -62,6 +62,16 @@ describe('tool calls in the run loop', () => {
     const { events: got } = await events([init(['read', 'roll']), start, open(0, 'a', 'read'), json(0, '{"na'), end('max_tokens'), end(null), budget]);
     expect(got.at(-1)).toMatchObject({ type: 'finished', finishReason: 'length' });
     expect(got).not.toContainEqual({ type: 'tool-arguments', index: 0, json: '{}' });
+  });
+
+  it('a reply closed with no stop reason after a call is length, and without a call an error', async () => {
+    const close = ev({ type: 'message_stop' });
+    const cut = await events([init(['read', 'roll']), start, open(0, 'a', 'read'), json(0, '{}'), stop(0), end(null), close, budget]);
+    expect(cut.events.at(-1)).toMatchObject({ type: 'finished', finishReason: 'length' });
+    const plain = await events([init(['read', 'roll']), start, text('Hel'), end(null), close, budget]);
+    expect(plain.events.at(-1)).toMatchObject({ type: 'error', error: { code: 'upstream' } });
+    const never = await events([init(['read', 'roll']), start, open(0, 'a', 'read'), json(0, '{}'), stop(0), budget]);
+    expect(never.events.at(-1)).toMatchObject({ type: 'error', error: { code: 'upstream' } });
   });
 
   it('a tool_use ending with no call seen is an error', async () => {

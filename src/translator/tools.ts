@@ -19,13 +19,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isSet = (value: unknown): boolean => value !== undefined && value !== null;
 
 /** The configured model a request runs on: the one it names, else the default. */
-const modelFor = (request: ChatRequest, config: Config) =>
+export const modelFor = (request: ChatRequest, config: Config) =>
   config.models.find((model) => model.id === request.model) ??
   config.models.find((model) => model.id === config.defaultModel);
 
 /**
  * Whether this request's tools are used. Only on models tested with tools, and only with the reply
- * budget and seeding on: a tool call relies on both to cost one request.
+ * budget and the stored live message: a tool call relies on both to cost one request.
  */
 export const toolsActive = (request: ChatRequest, config: Config): boolean =>
   modelFor(request, config)?.clientTools === true &&

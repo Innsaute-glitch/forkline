@@ -1,6 +1,4 @@
 // Check 19: the own entrypoint label (start flag `--own-label`, wave EL).
-import { realpathSync, rmSync } from 'node:fs';
-import { claudeTempProjectDir } from '../../../src/transcript/index.js';
 import { captureRequest, flattenMessages, systemBlocks, type CapturedBody } from '../capture.js';
 import { assert, chat, expected, mustReply, quote, routerFor, system, translateChat, user, type Ctx } from '../harness.js';
 import type { Check } from './types.js';
@@ -44,24 +42,16 @@ async function capture(ctx: Ctx, ownLabel: boolean, firstMessage: 'seeded' | 'pl
 
 export const check19: Check = {
   id: '19',
-  title: 'own entrypoint label: seeded requests change only in the label, with no scratchpad text; case A keeps sdk-ts',
+  title: 'own entrypoint label: requests change only in the label, with no scratchpad text, on every route',
   cost: 'Haiku x2, plus local captures',
-  async run(ctx) {
-    try {
-      return await runCheck(ctx);
-    } finally {
-      // Claude Code's scratchpad folders for this suite's temp work folder. Captures bypass the runner's cleanup.
-      const projectDir = claudeTempProjectDir(realpathSync(ctx.config.paths.workDir));
-      if (projectDir !== null) rmSync(projectDir, { recursive: true, force: true });
-    }
-  },
+  run: runCheck,
 };
 
 async function runCheck(ctx: Ctx): Promise<string> {
   const lines: string[] = [];
   for (const [name, history, wantCase] of [
     ['first message', false, 'E'],
-    ['rebuilt chat', true, 'D'],
+    ['rebuilt chat', true, 'E'],
   ] as const) {
     const off = await capture(ctx, false, 'seeded', history);
     const on = await capture(ctx, true, 'seeded', history);
@@ -81,9 +71,9 @@ async function runCheck(ctx: Ctx): Promise<string> {
 
   const plain = await capture(ctx, true, 'plain', false);
   assert(plain.plan.case === 'A', `plain first message: routed to case ${plain.plan.case}, wanted A`);
-  assert(label(plain.body) === 'sdk-ts', `plain first message (case A): label is ${label(plain.body)}, wanted sdk-ts`);
+  assert(label(plain.body) === 'forkline', `plain first message (case A): label is ${label(plain.body)}, wanted forkline`);
   assert(!SCRATCHPAD.test(JSON.stringify(plain.body.messages)), 'plain first message (case A): scratchpad text is in the request');
-  lines.push('case A: sdk-ts, no scratchpad');
+  lines.push('case A: labelled, no scratchpad');
 
   // The real API accepts the label and counts the same prompt the same: one small first message
   // on Haiku without the flag, then with it.

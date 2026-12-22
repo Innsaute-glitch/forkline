@@ -48,6 +48,8 @@ export interface OutcomeFacts {
   budgetStop: boolean;
   /** The last `stop_reason` the main-thread response gave, or null if none arrived. */
   lastStopReason: string | null;
+  /** The response was closed (`message_stop`) without any stop reason. */
+  closedWithoutReason: boolean;
 }
 
 export type Outcome =
@@ -113,6 +115,18 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
       return { kind: 'error', error: bridgeError('upstream', 'the reply ended on a tool call that never arrived') };
     }
     return { kind: 'finished', finishReason: 'stop' };
+  }
+  // When a reply is cut right as a tool call finishes, Claude Code can close the response itself and
+  // the stop reason never arrives. The calls may be incomplete, so this is a cut reply.
+  if (
+    facts.budgetStop &&
+    result?.subtype === BUDGET_SUBTYPE &&
+    facts.closedWithoutReason &&
+    facts.sawToolCall &&
+    facts.assistantErrors.length === 0 &&
+    facts.syntheticText.length === 0
+  ) {
+    return { kind: 'finished', finishReason: 'length' };
   }
   const synthetic = facts.syntheticText.length > 0;
   const text = result?.message || facts.syntheticText.at(-1) || (facts.thrownMessage ? stripThrownPrefix(facts.thrownMessage) : '');

@@ -12,12 +12,12 @@ const start = (model = MODEL): Msg => ({ type: 'stream_event', parent_tool_use_i
 const delta = (d: Msg): Msg => ({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: d } });
 const text = (t: string) => delta({ type: 'text_delta', text: t });
 const think = (t: string) => delta({ type: 'thinking_delta', thinking: t });
-const USAGE = { input_tokens: 12, output_tokens: 7, cache_read_input_tokens: 3000, cache_creation_input_tokens: 25 };
-const ok = (over: Msg = {}): Msg => ({ type: 'result', subtype: 'success', is_error: false, result: 'full text', stop_reason: 'end_turn', usage: USAGE, ...over });
+const USAGE = { [MODEL]: { inputTokens: 12, outputTokens: 7, cacheReadInputTokens: 3000, cacheCreationInputTokens: 25 } };
+const ok = (over: Msg = {}): Msg => ({ type: 'result', subtype: 'success', is_error: false, result: 'full text', stop_reason: 'end_turn', modelUsage: USAGE, ...over });
 
 function input(signal = new AbortController().signal, config = goldenConfig()): RunInput {
   const translated = readFixture<TranslatedRequest>('golden/translated/greeting-lorebook.json');
-  const plan: RoutePlan = { case: 'D', sessionId: 'sid', resume: 'sid', lockKey: null, sessionStore: { append: async () => {}, load: async () => null } };
+  const plan: RoutePlan = { case: 'D', sessionId: 'sid', sessionStore: { append: async () => {}, load: async () => null } };
   return { translated, plan, config, signal };
 }
 
@@ -130,7 +130,7 @@ describe('run', () => {
   });
 
   it('maps /help style local answers to intercepted-command', async () => {
-    const f = fake([init(), { type: 'assistant', parent_tool_use_id: null, message: { model: '<synthetic>', content: [{ type: 'text', text: "/help isn't available" }] } }, ok({ result: "/help isn't available", usage: { input_tokens: 0, output_tokens: 0 } })]);
+    const f = fake([init(), { type: 'assistant', parent_tool_use_id: null, message: { model: '<synthetic>', content: [{ type: 'text', text: "/help isn't available" }] } }, ok({ result: "/help isn't available", modelUsage: {} })]);
     expect(await collect(run(input(), f.fn))).toEqual([{ type: 'error', error: expect.objectContaining({ code: 'intercepted-command', status: 400 }) }]);
   });
 
@@ -165,21 +165,22 @@ describe('run', () => {
   describe('the budget ending (outputLimit "stop", the default)', () => {
     const startU = (): Msg => ({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { model: MODEL, usage: { input_tokens: 40, output_tokens: 1, cache_read_input_tokens: 900, cache_creation_input_tokens: 5 } } } });
     const end = (stop_reason: string, output_tokens: number): Msg => ({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_delta', delta: { stop_reason }, usage: { output_tokens } } });
-    const budget = (stop_reason: string): Msg => ({ type: 'result', subtype: 'error_max_budget_usd', is_error: true, stop_reason, usage: { input_tokens: 0, output_tokens: 0 }, errors: ['Reached maximum budget ($1e-9)'] });
+    const budget = (stop_reason: string): Msg => ({ type: 'result', subtype: 'error_max_budget_usd', is_error: true, stop_reason, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: { [MODEL]: { inputTokens: 40, outputTokens: 60, cacheReadInputTokens: 900, cacheCreationInputTokens: 5 } }, errors: ['Reached maximum budget ($1e-9)'] });
     const exited = { throwAfter: new Error('Claude Code process exited with code 1') };
-    const streamUsage = (out: number) => ({ inputTokens: 40, outputTokens: out, cacheReadTokens: 900, cacheWriteTokens: 5 });
+    // The result's own `usage` leaves out the reply that ended on the budget; `modelUsage` has it.
+    const used = { inputTokens: 40, outputTokens: 60, cacheReadTokens: 900, cacheWriteTokens: 5 };
 
-    it('a reply cut at max_tokens finishes as length, with usage from the stream', async () => {
+    it('a reply cut at max_tokens finishes as length, with the usage of that reply', async () => {
       const f = fake([init(), startU(), text('Once upon'), end('max_tokens', 60), budget('max_tokens')], exited);
       const events = await collect(run(input(), f.fn));
       expect(types(events)).toEqual(['started', 'text', 'finished']);
-      expect(events.at(-1)).toMatchObject({ type: 'finished', finishReason: 'length', usage: streamUsage(60) });
+      expect(events.at(-1)).toMatchObject({ type: 'finished', finishReason: 'length', usage: used });
     });
 
-    it('a normal reply finishes as stop, with usage from the stream', async () => {
+    it('a normal reply finishes as stop, with the usage of that reply', async () => {
       const f = fake([init(), startU(), text('Hello.'), end('end_turn', 3), budget('end_turn')], exited);
       const events = await collect(run(input(), f.fn));
-      expect(events.at(-1)).toMatchObject({ type: 'finished', finishReason: 'stop', usage: streamUsage(3) });
+      expect(events.at(-1)).toMatchObject({ type: 'finished', finishReason: 'stop', usage: used });
     });
 
     it('a cut before any text finishes as an empty length reply', async () => {
@@ -187,6 +188,12 @@ describe('run', () => {
       const events = await collect(run(input(), f.fn));
       expect(types(events)).not.toContain('text');
       expect(events.at(-1)).toMatchObject({ type: 'finished', finishReason: 'length' });
+    });
+
+    it('adds up the usage of every model in the result', async () => {
+      const one = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 };
+      const f = fake([init(), start(), text('x'), end('end_turn', 3), { ...budget('end_turn'), modelUsage: { a: one, b: one } }], exited);
+      expect((await collect(run(input(), f.fn))).at(-1)).toMatchObject({ usage: { inputTokens: 2, outputTokens: 4, cacheReadTokens: 6, cacheWriteTokens: 8 } });
     });
 
     it('with outputLimit "continue" the same ending is an error', async () => {

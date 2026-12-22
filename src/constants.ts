@@ -9,6 +9,11 @@ export const ADJUSTMENT = {
   trailingSystemMoved: 'trailing-system-moved',
   blankUserDropped: 'blank-user-dropped',
   blankSystemDropped: 'blank-system-dropped',
+  blankAssistantDropped: 'blank-assistant-dropped',
+  /** A message's `name`: Claude has no such field. */
+  messageNameIgnored: 'message-name-ignored',
+  /** An image's `detail`, unless it is "auto", which is what happens anyway. */
+  imageDetailIgnored: 'image-detail-ignored',
   environmentBlockReplaced: 'environment-block-replaced',
   systemPositionChanged: 'system-position-changed',
   continueNudgeAsUser: 'continue-nudge-as-user',
@@ -67,12 +72,6 @@ export const TOOL_RESULTS_NOTE = '[End of tool results]';
 /** Claude Code cuts a tool description above this many UTF-16 units. */
 export const MAX_TOOL_DESCRIPTION = 4096;
 
-/**
- * Replaces Claude Code's injected environment, model and date text. Zero-width, because an empty
- * `rendered` falls back to the default text and whitespace-only text is a 400 from the API.
- */
-export const INJECTED_TEXT_FILLER = '\u200b';
-
 export const SSE_DONE = 'data: [DONE]\n\n';
 
 /** Environment variable names Forkline itself reads. */
@@ -97,7 +96,15 @@ export const CLAUDE_ENV = {
   disableRefusalRetry: 'CLAUDE_CODE_DISABLE_REFUSAL_RETRY',
   /** No session-title side requests on a first message. */
   disableTerminalTitle: 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
-  /** Case E: Claude Code runs the seeded, unanswered last user entry as the turn. */
+  /** No environment and model text added to the chat. Not in Claude Code's docs: check 14 guards it. */
+  disableEnvironmentInfo: 'CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO',
+  /** No date added to the chat. Not in Claude Code's docs: check 14 guards it. */
+  disableCurrentDate: 'CLAUDE_CODE_DISABLE_CURRENT_DATE',
+  /** No transcript written, and no `[Image: source: ...]` line beside an image. */
+  skipPromptHistory: 'CLAUDE_CODE_SKIP_PROMPT_HISTORY',
+  /** Where Claude Code puts its own temp files. */
+  tmpDir: 'CLAUDE_CODE_TMPDIR',
+  /** Case E: Claude Code runs the stored, unanswered last user entry as the turn. */
   resumeInterruptedTurn: 'CLAUDE_CODE_RESUME_INTERRUPTED_TURN',
   /** The client name Claude Code sends with each request. Unset, the SDK sets `sdk-ts`. */
   entrypoint: 'CLAUDE_CODE_ENTRYPOINT',

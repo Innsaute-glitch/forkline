@@ -18,8 +18,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 interface NormalizedMessage {
   role: 'user' | 'assistant' | 'system' | 'tool';
   content: MessageContent;
-  /** User messages only: no non-whitespace text and no image. */
+  /** User messages: no non-whitespace text and no image. Assistant messages: no text and no tool call. */
   blank: boolean;
+  /** Fields dropped from this message, as adjustment names. */
+  ignored: string[];
   /** Assistant messages only: carries reasoning_content or reasoning_details. */
   hasReasoning: boolean;
   /** Assistant messages only, when there are any. */
@@ -55,16 +57,17 @@ function normalizeTextContent(
 function normalizeUserContent(
   content: unknown,
   index: number,
-): Result<{ content: MessageContent; blank: boolean }> {
+): Result<{ content: MessageContent; blank: boolean; detail: boolean }> {
   if (content === undefined || content === null) {
-    return { ok: true, value: { content: '', blank: true } };
+    return { ok: true, value: { content: '', blank: true, detail: false } };
   }
   if (typeof content === 'string') {
-    return { ok: true, value: { content, blank: content.trim().length === 0 } };
+    return { ok: true, value: { content, blank: content.trim().length === 0, detail: false } };
   }
   if (!Array.isArray(content)) return fail(`messages[${index}].content must be a string or an array`);
   let hasText = false;
   let hasImage = false;
+  let detail = false;
   for (const part of content) {
     if (!isRecord(part)) return fail(`messages[${index}].content has a part that is not an object`);
     if (part.type === 'text' && typeof part.text === 'string') {
@@ -78,12 +81,14 @@ function normalizeUserContent(
         );
       }
       hasImage = true;
+      const asked = (image as Record<string, unknown>).detail;
+      if (asked !== undefined && asked !== null && asked !== 'auto') detail = true;
     } else {
       return fail(`messages[${index}].content has an unsupported part`);
     }
   }
   return {
-    value: { content: structuredClone(content) as OpenAIContentPart[], blank: !hasText && !hasImage },
+    value: { content: structuredClone(content) as OpenAIContentPart[], blank: !hasText && !hasImage, detail },
     ok: true,
   };
 }
@@ -91,11 +96,12 @@ function normalizeUserContent(
 function normalizeMessage(raw: unknown, index: number, tools: boolean): Result<NormalizedMessage> {
   if (!isRecord(raw)) return fail(`messages[${index}] must be an object`);
   const role = raw.role;
+  const ignored = raw.name === undefined || raw.name === null ? [] : [ADJUSTMENT.messageNameIgnored as string];
   if (tools && role === 'tool') {
     if (typeof raw.tool_call_id !== 'string') return fail(`messages[${index}] is a tool result with no tool_call_id`);
     const text = normalizeTextContent(raw.content, role, index);
     if (!text.ok) return text;
-    return { ok: true, value: { role, content: text.value, blank: false, hasReasoning: false, toolCallId: raw.tool_call_id } };
+    return { ok: true, value: { role, content: text.value, blank: false, ignored, hasReasoning: false, toolCallId: raw.tool_call_id } };
   }
   if (role !== 'system' && role !== 'user' && role !== 'assistant') {
     return fail(
@@ -116,7 +122,9 @@ function normalizeMessage(raw: unknown, index: number, tools: boolean): Result<N
   if (role === 'user') {
     const user = normalizeUserContent(raw.content, index);
     if (!user.ok) return user;
-    return { ok: true, value: { role, ...user.value, hasReasoning: false } };
+    const { content, blank, detail } = user.value;
+    if (detail) ignored.push(ADJUSTMENT.imageDetailIgnored);
+    return { ok: true, value: { role, content, blank, ignored, hasReasoning: false } };
   }
   const text = normalizeTextContent(raw.content, role, index);
   if (!text.ok) return text;
@@ -124,7 +132,8 @@ function normalizeMessage(raw: unknown, index: number, tools: boolean): Result<N
     role === 'assistant' &&
     ((raw.reasoning_content !== undefined && raw.reasoning_content !== null) ||
       (raw.reasoning_details !== undefined && raw.reasoning_details !== null));
-  return { ok: true, value: { role, content: text.value, blank: false, hasReasoning, ...(calls ? { toolCalls: calls } : {}) } };
+  const blank = role === 'assistant' && !calls && text.value.trim().length === 0;
+  return { ok: true, value: { role, content: text.value, blank, ignored, hasReasoning, ...(calls ? { toolCalls: calls } : {}) } };
 }
 
 /** A history system entry of spaces only makes the API return 400. An empty one is fine. */
@@ -139,15 +148,13 @@ export interface SplitMessages {
   systemTexts: string[];
   history: HistoryItem[];
   livePrompt: ChatItem & { role: 'user' };
-  /** The last message that is not a system one is a tool result. */
-  endsOnToolResults: boolean;
   adjustments: string[];
 }
 
 /**
  * Validates and splits `messages` into system prompt, history and live prompt. `firstMessage` is
- * the config value: with "seeded", a history holding no user or assistant item is case E. `tools`
- * allows tool calls and results in the history.
+ * the config value; it decides where a lone system entry lands. `tools` allows tool calls and
+ * results in the history.
  */
 export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', tools = false): Result<SplitMessages> {
   if (!Array.isArray(raw) || raw.length === 0) return fail('messages must be a non-empty array');
@@ -193,13 +200,13 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', to
   if (trailing.some((message) => message.role !== 'system')) {
     return fail('only system messages may come after the last user message (assistant prefill is not supported)');
   }
-  const live: NormalizedMessage = messages[liveIndex] ?? { role: 'user', content: TOOL_RESULTS_NOTE, blank: false, hasReasoning: false };
+  const live: NormalizedMessage = messages[liveIndex] ?? { role: 'user', content: TOOL_RESULTS_NOTE, blank: false, ignored: [], hasReasoning: false };
   if (live.blank) return fail('the last user message is blank');
   if (continuing && (live.content as string).trim().length === 0) {
     return fail('the system message after the last assistant message is blank');
   }
 
-  const adjustments = new Set<string>();
+  const adjustments = new Set<string>(messages.flatMap((message) => message.ignored));
   if (continuing) adjustments.add(ADJUSTMENT.continueNudgeAsUser);
   if (endsOnToolResults) adjustments.add(ADJUSTMENT.toolResultsNoteAdded);
   const history: HistoryItem[] = [];
@@ -213,6 +220,11 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', to
       continue;
     }
     if (message.hasReasoning) adjustments.add(ADJUSTMENT.reasoningReplayIgnored);
+    // Claude Code would replace it with a made-up reply.
+    if (message.role === 'assistant' && message.blank) {
+      adjustments.add(ADJUSTMENT.blankAssistantDropped);
+      continue;
+    }
     if (message.role === 'tool') {
       history.push({ role: 'tool', toolCallId: message.toolCallId!, content: message.content as string });
     } else {
@@ -236,10 +248,10 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', to
   }
 
   // With no user message before it, Claude Code wraps a system entry as a user message and adds a
-  // made-up assistant turn. Not on case E (a seeded first message): there the history holds only
-  // system entries the client put after the live message, and they land right after it.
-  const caseE = firstMessage === 'seeded' && !history.some((item) => item.role !== 'system');
-  if (history[0]?.role === 'system' && !caseE) adjustments.add(ADJUSTMENT.systemPositionChanged);
+  // made-up assistant turn. Not when it is all the history there is and the live message is stored
+  // after it (firstMessage "seeded"): then it lands right after the live message.
+  const landsAfterLive = firstMessage === 'seeded' && !history.some((item) => item.role !== 'system');
+  if (history[0]?.role === 'system' && !landsAfterLive) adjustments.add(ADJUSTMENT.systemPositionChanged);
 
   return {
     ok: true,
@@ -247,7 +259,6 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', to
       systemTexts: messages.slice(0, firstNonSystem).map((message) => message.content as string),
       history,
       livePrompt: { role: 'user', content: live.content },
-      endsOnToolResults,
       adjustments: [...adjustments],
     },
   };

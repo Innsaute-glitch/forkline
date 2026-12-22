@@ -73,7 +73,6 @@ describe('client disconnect', () => {
     await vi.waitFor(() => expect(state.ended).toBe(1)); // the run generator was ended
     await vi.waitFor(() => expect(requests()).toHaveLength(1));
     expect(requests()[0]).toMatchObject({ status: 200, errorCode: 'client-disconnected' });
-    expect(router.record).not.toHaveBeenCalled();
     expect(await activeOf(port)).toMatchObject({ active: 0, queued: 0 });
     gate.resolve();
   });
@@ -88,7 +87,6 @@ describe('client disconnect', () => {
     await vi.waitFor(() => expect(requests()).toHaveLength(1));
     expect(state.inputs[0]!.signal.aborted).toBe(true);
     expect(requests()[0]).toMatchObject({ status: 499, errorCode: 'client-disconnected' });
-    expect(router.record).not.toHaveBeenCalled();
     expect(await activeOf(port)).toMatchObject({ active: 0 });
   });
 
@@ -101,7 +99,6 @@ describe('client disconnect', () => {
     req.destroy();
     await vi.waitFor(() => expect(requests()).toHaveLength(1));
     expect(requests()[0]).toMatchObject({ status: 499, errorCode: 'client-disconnected', firstByteMs: null });
-    expect(router.record).not.toHaveBeenCalled();
     expect(await activeOf(port)).toMatchObject({ active: 0 });
   });
 
@@ -125,35 +122,15 @@ describe('client disconnect', () => {
     expect(state.inputs).toHaveLength(1);
   });
 
-  it('disconnect while waiting for a lock stops the wait', async () => {
-    const gate = deferred();
-    const state = newRunState();
-    const config = makeConfig({ concurrency: { maxActive: 2, maxQueued: 2, queueTimeoutMs: 5000 } });
-    const router = fakeRouter(async () => ({ ...(await import('./fakes.js')).planFor('k') }));
-    const { port, requests } = await start({ config, router, run: replay(events('plain-text'), { gate, gateAt: 1 }, state) });
-    const a = postRaw(port, chatBody());
-    await vi.waitFor(() => expect(state.inputs).toHaveLength(1));
-    const b = postRaw(port, chatBody());
-    await vi.waitFor(() => expect(router.route).toHaveBeenCalledTimes(2));
-    b.req.destroy();
-    await vi.waitFor(() => expect(requests()).toHaveLength(1));
-    expect(requests()[0]).toMatchObject({ status: 499 });
-    gate.resolve();
-    expect((await a.response).statusCode).toBe(200);
-    expect(router.route).toHaveBeenCalledTimes(2); // no second route after the wait: B left
-    expect(state.inputs).toHaveLength(1);
-    expect(await activeOf(port)).toMatchObject({ active: 0 });
-  });
 });
 
 describe('streaming over a real socket', () => {
-  it('delivers the frames and calls record once the client stayed to the end', async () => {
-    const { port, router } = await start({ run: replay(events('plain-text')) });
+  it('delivers the frames to the end', async () => {
+    const { port } = await start({ run: replay(events('plain-text')) });
     const { response } = postRaw(port, chatBody({ stream: true }));
     const res = await response;
     let body = '';
     for await (const chunk of res) body += chunk.toString();
     expect(body.trimEnd().endsWith('data: [DONE]')).toBe(true);
-    await vi.waitFor(() => expect(router.record).toHaveBeenCalledTimes(1));
   });
 });

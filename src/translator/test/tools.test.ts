@@ -34,7 +34,6 @@ describe('tools', () => {
     expect(value.tools).toEqual([{ name: 'read', description: 'Reads.', inputSchema: schema }]);
     expect(value.systemPrompt[0]).toBe(TOOLS_SYSTEM_HEADER);
     expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added', 'tools-normalized']);
-    expect(value).not.toHaveProperty('endsOnToolResults');
   });
 
   it('keeps a system header the owner wrote', () => {
@@ -56,7 +55,7 @@ describe('tools', () => {
 
   it('stays usable with adjustments "reject"', () => {
     const config = { ...toolsConfig(), adjustments: 'reject' as const };
-    expect(ok(req([user('Q'), calls('a'), result('a')]), config).endsOnToolResults).toBe(true);
+    expect(ok(req([user('Q'), calls('a'), result('a')]), config).adjustments).toContain('tool-results-note-added');
     expect(translate(req([user('Hi')], { tool_choice: 'required' }), config).ok).toBe(false);
   });
 
@@ -109,14 +108,12 @@ describe('tool history', () => {
       { role: 'tool', toolCallId: 'a', content: '' },
     ]);
     expect(value.livePrompt).toEqual({ role: 'user', content: TOOL_RESULTS_NOTE });
-    expect(value.endsOnToolResults).toBe(true);
     expect(value.adjustments).toContain('tool-results-note-added');
   });
 
   it('keeps system messages after the results, with no position report', () => {
     const value = ok(req([user('Q'), calls('a'), result('a'), { role: 'system', content: 'Lore' }]));
     expect(value.history.at(-1)).toEqual({ role: 'system', content: 'Lore' });
-    expect(value.endsOnToolResults).toBe(true);
     expect(value.adjustments).not.toContain('system-position-changed');
     expect(value.adjustments).not.toContain('trailing-system-moved');
   });
@@ -124,7 +121,6 @@ describe('tool history', () => {
   it('uses a user message after the results as the live one, with no note', () => {
     const value = ok(req([user('Q'), calls('a'), result('a'), user('Next')]));
     expect(value.livePrompt.content).toBe('Next');
-    expect(value).not.toHaveProperty('endsOnToolResults');
     expect(value.adjustments).not.toContain('tool-results-note-added');
   });
 

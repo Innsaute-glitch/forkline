@@ -30,9 +30,6 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const inflight = new Set<AbortController>();
 
   const sendError = (reply: FastifyReply, info: BridgeErrorInfo): FastifyReply => {
-    if (info.retryAfterSeconds !== undefined) {
-      reply.header('Retry-After', String(info.retryAfterSeconds));
-    }
     return reply.status(info.status).send(toErrorBody(info));
   };
 
@@ -108,9 +105,6 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     while (inflight.size > 0 && Date.now() < deadline) await sleep(50);
     for (const controller of inflight) controller.abort();
     for (let i = 0; i < 100 && inflight.size > 0; i += 1) await sleep(50);
-  });
-  app.addHook('onClose', async () => {
-    router.close();
   });
 
   return app;

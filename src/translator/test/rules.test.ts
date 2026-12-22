@@ -52,21 +52,15 @@ describe('message content', () => {
     expect(bad(base({}, [{ role: 'assistant', content: [part] }, user('Hi')])).status).toBe(400);
   });
 
-  it('turns null or missing content on system and assistant into an empty string', () => {
+  it('turns null or missing content on a system message into an empty string', () => {
     const value = ok(
       base({}, [
         { role: 'system', content: null },
         { role: 'system' },
-        { role: 'assistant', content: null },
-        { role: 'assistant' },
         user('Hi'),
       ]),
     );
     expect(value.systemPrompt.slice(1)).toEqual(['', '']);
-    expect(value.history).toEqual([
-      { role: 'assistant', content: '' },
-      { role: 'assistant', content: '' },
-    ]);
     expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
   });
 
@@ -91,11 +85,34 @@ describe('message content', () => {
     expect(ok(base({}, [{ role: 'assistant', content: 'A' }, user('Hi')])).adjustments).toContain('environment-block-replaced');
   });
 
-  it('reports environment-block-replaced only when there is history when firstMessage is "plain"', () => {
+  it('reports environment-block-replaced on every request', () => {
     const plain = { ...goldenConfig(), firstMessage: 'plain' as const };
-    expect(ok(base({}, [user('Hi')]), plain).adjustments).not.toContain('environment-block-replaced');
-    expect(ok(base({}, [user(' '), user('Hi')]), plain).adjustments).not.toContain('environment-block-replaced');
-    expect(ok(base({}, [{ role: 'assistant', content: 'A' }, user('Hi')]), plain).adjustments).toContain('environment-block-replaced');
+    expect(ok(base({}, [user('Hi')]), plain).adjustments).toContain('environment-block-replaced');
+    expect(ok(base({}, [user('Hi')])).adjustments).toContain('environment-block-replaced');
+  });
+
+  it('drops and reports an assistant message with no text, also when it only has reasoning', () => {
+    for (const blank of [{ content: null }, {}, { content: '' }, { content: ' \n' }, { content: [{ type: 'text' as const, text: ' ' }] }]) {
+      const value = ok(base({}, [user('A'), { role: 'assistant', ...blank }, user('B')]));
+      expect(value.history).toEqual([user('A')]);
+      expect(value.adjustments).toContain('blank-assistant-dropped');
+      expect(value.adjustments).not.toContain('reasoning-replay-ignored');
+    }
+    const thought = ok(base({}, [user('A'), { role: 'assistant', content: '', reasoning_content: 'hm' }, user('B')]));
+    expect(thought.adjustments).toEqual(expect.arrayContaining(['blank-assistant-dropped', 'reasoning-replay-ignored']));
+    expect(ok(base({}, [user('A'), { role: 'assistant', content: 'x' }, user('B')])).adjustments).not.toContain('blank-assistant-dropped');
+  });
+
+  it('reports a message name, and an image detail other than "auto", on any message', () => {
+    const image = (detail?: string) => ({ type: 'image_url' as const, image_url: { url: 'data:image/png;base64,AAAA', ...(detail ? { detail } : {}) } });
+    const named = ok(base({}, [{ ...user('A'), name: 'Bob' }, { role: 'assistant', content: 'x' }, user('B')]));
+    expect(named.adjustments).toContain('message-name-ignored');
+    expect(named.history[0]).toEqual(user('A'));
+    const adjustments = (detail?: string) => ok(base({}, [{ role: 'user', content: [image(detail)] }])).adjustments;
+    expect(adjustments('high')).toContain('image-detail-ignored');
+    expect(adjustments('auto')).not.toContain('image-detail-ignored');
+    expect(adjustments()).not.toContain('image-detail-ignored');
+    expect(adjustments()).not.toContain('message-name-ignored');
   });
 
   describe('continue-nudge-as-user', () => {
