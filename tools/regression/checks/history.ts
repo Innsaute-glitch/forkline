@@ -1,12 +1,11 @@
 // Checks 1 to 5 and 14: what the model sees of a rebuilt history.
-import { randomUUID } from 'node:crypto';
-import { MemorySessionStore } from '../../../src/router/memory-store.js';
-import { buildEntries } from '../../../src/transcript/index.js';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { TOOL_RESULTS_NOTE } from '../../../src/constants.js';
 import type { HistoryItem, OpenAIMessage } from '../../../src/types.js';
 import { captureRequest, flattenMessages, indexOfText } from '../capture.js';
 import {
-  assert, assistant, chat, expected, has, mustReply, quote, routerFor, system, translateChat, user, HAIKU,
+  assert, assistant, chat, expected, has, mustReply, quote, routerFor, system, translateChat, user,
   type Ctx,
 } from '../harness.js';
 import { addedText, FIRST_MESSAGE, rebuiltThreeTurns } from './shared.js';
@@ -136,11 +135,8 @@ export const check5: Check = {
       { role: 'user', content: '' },
       { role: 'assistant', content: 'Hello.' },
     ];
-    const sessionId = randomUUID();
-    const store = new MemorySessionStore();
-    const entries = buildEntries(history, { sessionId, model: HAIKU, newUuid: randomUUID, now: () => new Date().toISOString() });
-    await store.append({ projectKey: '', sessionId }, entries);
-    const result = await chat(ctx, { ...t, history }, { case: 'D', sessionId, sessionStore: store });
+    const unchecked = { ...t, history };
+    const result = await chat(ctx, unchecked, await routerFor(ctx).route(unchecked));
     assert(result.error !== null, `a blank user entry was accepted (reply ${quote(result.text)}); the drop rule may no longer be needed`);
     assert(result.error.status === 400, `expected a 400, got ${result.error.code} (${result.error.status}): ${quote(result.error.message)}`);
     const word = expected(ctx, 'non-empty', 'banana');
@@ -187,5 +183,49 @@ export const check14: Check = {
       }
     }
     return `${SHAPES.length} shapes as sent, 3 of them also on the plain route`;
+  },
+};
+
+/** Files under the suite's folder whose text has `needle`. The config and temp folders are in there. */
+function filesWith(root: string, needle: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => {
+      try {
+        return readFileSync(path, 'utf8').includes(needle);
+      } catch {
+        return false; // gone since
+      }
+    });
+}
+
+export const check23: Check = {
+  id: '23',
+  title: 'no chat text is left on disk after a reply, on either route',
+  cost: 'Haiku x2, tiny prompts',
+  async run(ctx) {
+    const marker = 'KESTREL-ANVIL-5521';
+    for (const firstMessage of ['seeded', 'plain'] as const) {
+      const t = translateChat(ctx, [system('Reply with one word.'), user(`The code is ${marker}. Say ok.`)]);
+      let during = 0;
+      const plan = await routerFor(ctx, { ...ctx.config, firstMessage }).route(t);
+      const looking = setInterval(() => (during = Math.max(during, filesWith(ctx.root, marker).length)), 50);
+      try {
+        mustReply(`case ${plan.case}`, await chat(ctx, t, plan));
+      } finally {
+        clearInterval(looking);
+      }
+      // Proves the search looks in the right place: a stored chat is unpacked there during the run.
+      if (plan.case === 'E') assert(during > 0, 'the chat was not found on disk during the run, so this check looks in the wrong place');
+      const deadline = Date.now() + 10_000;
+      let left = filesWith(ctx.root, marker);
+      while (left.length > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        left = filesWith(ctx.root, marker);
+      }
+      assert(left.length === expected(ctx, 0, 1), `case ${plan.case}: ${left.length} file(s) still hold the chat: ${left.map((path) => path.slice(ctx.root.length)).join(', ')}`);
+    }
+    return 'cases E and A left nothing';
   },
 };

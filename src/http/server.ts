@@ -25,7 +25,12 @@ export const SHUTDOWN_GRACE_MS = 10_000;
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
   const { config, log, router, run, shutdownGraceMs = SHUTDOWN_GRACE_MS } = deps;
-  const app = Fastify({ bodyLimit: config.limits.bodyBytes, logger: false });
+  const app = Fastify({
+    bodyLimit: config.limits.bodyBytes,
+    logger: false,
+    // Fastify's limit for a hook, 10 s by default, would cut off the shutdown wait below.
+    pluginTimeout: shutdownGraceMs + 10_000,
+  });
   const limiter = createLimiter(config.concurrency);
   const inflight = new Set<AbortController>();
 

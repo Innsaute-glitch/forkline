@@ -5,7 +5,7 @@ import { buildServer } from './http/server.js';
 import { createLogger } from './logger.js';
 import { createRouter } from './router/index.js';
 import { run } from './runner/index.js';
-import { usePrivateTempDir } from './runner/temp-files.js';
+import { removePrivateTempDir, usePrivateTempDir } from './runner/temp-files.js';
 
 const log = createLogger();
 
@@ -24,9 +24,6 @@ try {
 // The Claude Code subprocess runs in workDir with configDir as its CLAUDE_CONFIG_DIR.
 mkdirSync(config.paths.workDir, { recursive: true, mode: 0o700 });
 mkdirSync(config.paths.configDir, { recursive: true, mode: 0o700 });
-// Before anything runs: what is left there came from a crash.
-usePrivateTempDir(config);
-
 if (config.ownLabel) log.info({ entrypointLabel: OWN_ENTRYPOINT_LABEL }, 'own entrypoint label on');
 
 const router = createRouter(config);
@@ -54,4 +51,8 @@ try {
   log.fatal({ err: error }, 'cannot listen');
   process.exit(1);
 }
+// Only once the port is ours: a second start by mistake must not touch the folder of the server that
+// is running. No request is handled before this, as nothing is awaited in between.
+usePrivateTempDir(config);
+process.on('exit', () => removePrivateTempDir(config));
 log.info({ host: config.listen.host, port: config.listen.port }, 'listening');
