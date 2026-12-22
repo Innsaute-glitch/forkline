@@ -38,8 +38,8 @@ SyslogIdentifier=forkline
 
 # --- Hardening -------------------------------------------------------------------------------
 NoNewPrivileges=true
-# Private /tmp: Claude Code writes temporary resume files holding chat text there while a run is
-# active. They stay invisible to other processes and vanish when the service stops.
+# Private /tmp, as a precaution. Temporary files holding chat text go to claude-config/forkline-tmp,
+# which Forkline empties at start and stop.
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict

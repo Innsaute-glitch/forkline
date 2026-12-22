@@ -9,7 +9,8 @@ export const privateTempDir = (config: Pick<Config, 'paths'>): string => join(co
 
 /** For the end of the process: a run stopped by a shutdown has not cleaned up yet. */
 export function removePrivateTempDir(config: Pick<Config, 'paths'>): void {
-  rmSync(privateTempDir(config), { recursive: true, force: true });
+  // Retries: a stopped subprocess can still be writing there.
+  rmSync(privateTempDir(config), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 /**

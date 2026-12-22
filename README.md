@@ -22,7 +22,7 @@ client ──► HTTP server ──► translator ──► router ──► run
 ```
 
 1. **Translator.** Splits the request into a system prompt, history and the latest user message, and notes anything it had to change.
-2. **Router.** Rebuilds the history as a Claude Code session transcript, held in memory for that request. Claude treats earlier replies as its own turns. A request with no history starts a new session.
+2. **Router.** Rebuilds the whole chat, the latest message included, as a Claude Code session transcript, held in memory for that request. Claude treats earlier replies as its own turns.
 3. **Runner.** Starts Claude Code with its own tools, skills, MCP servers and settings files turned off, in an empty folder, with a restricted environment. It checks that the model that answered is the one requested, and maps failures to clear errors.
 4. **Stream mapper.** Turns the output into OpenAI chunks, streams reasoning as `delta.reasoning_content`, and enforces `stop` strings.
 
@@ -162,7 +162,7 @@ Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json`
 | `concurrency` | Limits on running and queued requests |
 | `timeouts` | Idle and overall time limits |
 | `limits` | Request body size |
-| `paths` | The Claude Code working folder and config folder |
+| `paths` | The Claude Code working folder and config folder. Give each running Forkline its own config folder: temporary chat files live there and are cleared at start and stop |
 | `retention` | Unused. Accepted so that older config files still load |
 | `debug.captureBodies` | Logs request bodies, including chat text. Leave it off |
 

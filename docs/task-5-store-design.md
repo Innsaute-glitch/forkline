@@ -30,7 +30,7 @@ Try these first, in order:
 ## When the store would be worth revisiting
 - Regression check 6 fails: repeat requests stop being cached, so rebuilds become expensive.
 - Sessions start to hold something a rebuild can't recreate. Rebuilt history is text only.
-- Claude Code stops accepting seeded transcripts through `sessionStore`, which `@alpha` allows at any time. A store of real sessions would then be the only way to carry history, and case D, the core of this project, would need replacing.
+- Claude Code stops accepting seeded transcripts through `sessionStore`, which `@alpha` allows at any time. A store of real sessions would then be the only way to carry history, and rebuilding, the core of this project, would need replacing.
 
 Measure first: run the cache test above before and after. The store only helps if it sends different bytes from a rebuild, or if rebuilds stop working.
 
