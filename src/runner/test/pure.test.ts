@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { ENV } from '../../constants.js';
-import { createLogger } from '../../logger.js';
 import { createRouter } from '../../router/index.js';
 import { goldenConfig, readFixture } from '../../test/helpers.js';
 import type { RoutePlan, TranslatedRequest } from '../../types.js';
@@ -12,7 +11,7 @@ import { latestRateLimits, recordRateLimit, resetRateLimits } from '../rate-limi
 
 const translated = () => readFixture<TranslatedRequest>('golden/translated/greeting-lorebook.json');
 const store = { append: async () => {}, load: async () => null };
-const plan = (over: Partial<RoutePlan>): RoutePlan => ({ case: 'D', sessionId: 's1', sessionStore: store, lockKey: null, ...over });
+const plan = (over: Partial<RoutePlan>): RoutePlan => ({ case: 'D', sessionId: 's1', sessionStore: store, ...over });
 
 describe('servedModelMatches', () => {
   it('accepts the same id and the id plus eight digits, nothing else', () => {
@@ -36,8 +35,8 @@ describe('buildSubprocessEnv', () => {
     };
     const env = buildSubprocessEnv(goldenConfig(), translated(), parent);
     expect(Object.keys(env).sort()).toEqual([
-      'CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK', 'CLAUDE_CODE_DISABLE_REFUSAL_RETRY',
-      'CLAUDE_CODE_DISABLE_TERMINAL_TITLE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR',
+      'CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_CURRENT_DATE', 'CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO', 'CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK', 'CLAUDE_CODE_DISABLE_REFUSAL_RETRY',
+      'CLAUDE_CODE_DISABLE_TERMINAL_TITLE', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_SKIP_PROMPT_HISTORY', 'CLAUDE_CODE_TMPDIR', 'CLAUDE_CONFIG_DIR',
       'DISABLE_AUTOUPDATER', 'DISABLE_COMPACT', 'ENABLE_CLAUDEAI_MCP_SERVERS', 'HOME', 'LANG', 'PATH', 'TZ',
     ]);
     expect(Object.keys(env).some((k) => k.startsWith('FORKLINE_'))).toBe(false);
@@ -45,6 +44,10 @@ describe('buildSubprocessEnv', () => {
     expect(env[CLAUDE_ENV.configDir]).toBe('/tmp/forkline-golden/config');
     expect(env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false');
     expect(env.DISABLE_COMPACT).toBe('1');
+    expect(env.CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO).toBe('1');
+    expect(env.CLAUDE_CODE_DISABLE_CURRENT_DATE).toBe('1');
+    expect(env.CLAUDE_CODE_SKIP_PROMPT_HISTORY).toBe('1');
+    expect(env.CLAUDE_CODE_TMPDIR).toBe('/tmp/forkline-golden/config/forkline-tmp');
     expect(env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK).toBe('1');
     expect(env.CLAUDE_CODE_DISABLE_REFUSAL_RETRY).toBe('1');
     expect(env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe('1');
@@ -63,52 +66,39 @@ describe('buildQueryOptions', () => {
   const abort = new AbortController();
   const build = (p: RoutePlan) => buildQueryOptions(translated(), p, goldenConfig(), abort, { PATH: '/bin' });
 
-  it('passes sessionId only for A and C', () => {
+  it('passes sessionId for A and resume for D and E', () => {
     const a = build(plan({ case: 'A' }));
     expect(a.sessionId).toBe('s1');
     expect(a.resume).toBeUndefined();
-    const b = build(plan({ case: 'B', resume: 's1' }));
-    expect(b.resume).toBe('s1');
-    expect(b.sessionId).toBeUndefined();
-    const d = build(plan({ case: 'D', resume: 's1' }));
-    expect(d.resume).toBe('s1');
-    expect(d.sessionId).toBeUndefined();
-    expect(d.forkSession).toBeUndefined();
-    const c = build(plan({ case: 'C', sessionId: 'new', resume: 'src', forkSession: true, resumeSessionAt: 'cut' }));
-    expect(c).toMatchObject({ resume: 'src', sessionId: 'new', forkSession: true, resumeSessionAt: 'cut' });
-    const e = build(plan({ case: 'E', resume: 's1' }));
-    expect(e.resume).toBe('s1');
-    expect(e.sessionId).toBeUndefined();
+    for (const o of [build(plan({ case: 'D' })), build(plan({ case: 'E' }))]) {
+      expect(o.resume).toBe('s1');
+      expect(o.sessionId).toBeUndefined();
+    }
   });
 
   it('sets the interrupted-turn variable for case E only, on top of the allow-list', () => {
     const name = 'CLAUDE_CODE_RESUME_INTERRUPTED_TURN';
-    const e = buildQueryOptions(translated(), plan({ case: 'E', resume: 's1' }), goldenConfig(), abort, { PATH: '/bin', FORKLINE_X: 'x' });
+    const e = buildQueryOptions(translated(), plan({ case: 'E' }), goldenConfig(), abort, { PATH: '/bin', FORKLINE_X: 'x' });
     expect(e.env?.[name]).toBe('1');
     expect(e.env?.PATH).toBe('/bin');
     expect(Object.keys(e.env ?? {}).some((k) => k.startsWith('FORKLINE_'))).toBe(false);
     expect(build(plan({ case: 'A' })).env?.[name]).toBeUndefined();
-    expect(build(plan({ case: 'D', resume: 's1' })).env?.[name]).toBeUndefined();
+    expect(build(plan({ case: 'D' })).env?.[name]).toBeUndefined();
   });
 
-  it('sets the own entrypoint label only when on, overwriting an inherited one, and only for cases D and E (EL-1, EL-3)', () => {
+  it('sets the own entrypoint label only when on, overwriting an inherited one (EL-1)', () => {
     const name = 'CLAUDE_CODE_ENTRYPOINT';
-    const parentEnv = { PATH: '/bin', [name]: 'sdk-cli' };
     const run = (on: boolean, p: RoutePlan) =>
-      buildQueryOptions(translated(), p, { ...goldenConfig(), ownLabel: on }, abort, parentEnv).env?.[name];
-    const cases = [plan({ case: 'A' }), plan({ case: 'D', resume: 's1' }), plan({ case: 'E', resume: 's1' })];
-    // Off: the allow-list keeps the inherited label out, so the SDK sets its own.
-    for (const p of cases) expect(run(false, p)).toBeUndefined();
-    expect(run(true, plan({ case: 'D', resume: 's1' }))).toBe('forkline');
-    expect(run(true, plan({ case: 'E', resume: 's1' }))).toBe('forkline');
-    // A has no seeds and C forks under a new id, so neither can hold back the scratchpad text.
-    expect(run(true, plan({ case: 'A' }))).toBeUndefined();
-    expect(run(true, plan({ case: 'B', resume: 's1' }))).toBeUndefined();
-    expect(run(true, plan({ case: 'C', resume: 's1' }))).toBeUndefined();
+      buildQueryOptions(translated(), p, { ...goldenConfig(), ownLabel: on }, abort, { PATH: '/bin', [name]: 'sdk-cli' }).env?.[name];
+    for (const p of [plan({ case: 'A' }), plan({ case: 'D' }), plan({ case: 'E' })]) {
+      // Off: the allow-list keeps the inherited label out, so the SDK sets its own.
+      expect(run(false, p)).toBeUndefined();
+      expect(run(true, p)).toBe('forkline');
+    }
   });
 
   it('sets the fixed options and never fallbackModel', () => {
-    const o = build(plan({ case: 'D', resume: 's1' }));
+    const o = build(plan({ case: 'D' }));
     expect(o).toMatchObject({
       cwd: '/tmp/forkline-golden/work', model: 'claude-sonnet-5-5', tools: [], skills: [], settingSources: [], mcpServers: {},
       strictMcpConfig: true, verbatimPrompts: true, maxTurns: 1, permissionMode: 'dontAsk', includePartialMessages: true, effort: 'medium',
@@ -121,8 +111,8 @@ describe('buildQueryOptions', () => {
   });
 
   it('sets the reply budget with outputLimit "stop" (the default) and not with "continue"', () => {
-    expect(build(plan({ case: 'D', resume: 's1' })).maxBudgetUsd).toBe(1e-9);
-    const cont = buildQueryOptions(translated(), plan({ case: 'D', resume: 's1' }), { ...goldenConfig(), outputLimit: 'continue' }, abort, {});
+    expect(build(plan({ case: 'D' })).maxBudgetUsd).toBe(1e-9);
+    const cont = buildQueryOptions(translated(), plan({ case: 'D' }), { ...goldenConfig(), outputLimit: 'continue' }, abort, {});
     expect('maxBudgetUsd' in cont).toBe(false);
   });
 
@@ -132,14 +122,9 @@ describe('buildQueryOptions', () => {
     expect(o.thinking).toEqual({ type: 'adaptive', display: 'omitted' });
   });
 
-  it('throws when a resuming case has no resume id', () => {
-    expect(() => build(plan({ case: 'D' }))).toThrow();
-    expect(() => build(plan({ case: 'E' }))).toThrow();
-  });
-
   it('uses a string prompt for text and a one-message iterable for array content', async () => {
     const live = (content: TranslatedRequest['livePrompt']['content']) => ({ ...translated(), livePrompt: { role: 'user' as const, content } });
-    const d = plan({ case: 'D', resume: 's1' });
+    const d = plan({ case: 'D' });
     expect(buildPrompt(live('hi'), d)).toBe('hi');
     const prompt = buildPrompt(live([{ type: 'text', text: 'a' }, { type: 'image_url', image_url: { url: 'data:image/gif;base64,QQ==' } }]), d);
     const messages = [];
@@ -151,7 +136,7 @@ describe('buildQueryOptions', () => {
   });
 
   it('sends case E an input stream that yields nothing and ends at once', async () => {
-    const prompt = buildPrompt(translated(), plan({ case: 'E', resume: 's1' }));
+    const prompt = buildPrompt(translated(), plan({ case: 'E' }));
     expect(typeof prompt).not.toBe('string');
     const messages = [];
     for await (const m of prompt as AsyncIterable<unknown>) messages.push(m);
@@ -160,7 +145,7 @@ describe('buildQueryOptions', () => {
 
   it('builds options for every golden case through the router', async () => {
     const t = readFixture<TranslatedRequest>('golden/translated/image.json');
-    const p = await createRouter(goldenConfig(), createLogger('silent')).route(t);
+    const p = await createRouter(goldenConfig()).route(t);
     const o = buildQueryOptions(t, p, goldenConfig(), abort, {});
     expect(p.case === 'A' ? o.sessionId : o.resume).toBe(p.sessionId);
   });

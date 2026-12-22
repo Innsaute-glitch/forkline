@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import type { Config } from '../../src/config.js';
 import { loadConfig } from '../../src/config.js';
 import { ENV } from '../../src/constants.js';
-import { createLogger } from '../../src/logger.js';
 import { MemorySessionStore } from '../../src/router/memory-store.js';
 import { createRouter } from '../../src/router/index.js';
 import { run } from '../../src/runner/index.js';
+import { usePrivateTempDir } from '../../src/runner/temp-files.js';
 import { translate } from '../../src/translator/index.js';
 import type {
   BridgeErrorInfo,
@@ -59,6 +59,9 @@ export function makeContext(options: { wrong: boolean; note: (text: string) => v
     paths: { ...paths, configDir: join(root, 'capture-config') },
     secrets: { ...base.secrets, claudeToken: DUMMY_TOKEN },
   };
+  // Everything a run leaves behind goes with `root`.
+  usePrivateTempDir(captureConfig);
+  usePrivateTempDir(config);
   if (!config.secrets.claudeToken) throw new Error(`${ENV.claudeToken} is not set`);
   const ctx: Ctx = { config, captureConfig, root, workDir, wrong: options.wrong, note: options.note, liveCalls: { count: 0 } };
   return { ctx, cleanup: () => rmSync(root, { recursive: true, force: true }) };
@@ -108,21 +111,15 @@ export const withModel = (translated: TranslatedRequest, claudeModel: string): T
   claudeModel,
 });
 
-export function newPlan(): RoutePlan {
-  return { case: 'A', sessionId: randomUUID(), sessionStore: new MemorySessionStore(), lockKey: null };
-}
-
-/** Case B: resume a session whose whole sequence is stored, as the plan's table defines it. */
-export const resumePlan = (source: RoutePlan): RoutePlan => ({
-  case: 'B',
-  sessionId: source.sessionId,
-  sessionStore: source.sessionStore,
-  resume: source.sessionId,
-  lockKey: null,
+/** A plan with an empty store, for a check that builds its own route. */
+export const newPlan = (routeCase: RoutePlan['case'] = 'A'): RoutePlan => ({
+  case: routeCase,
+  sessionId: randomUUID(),
+  sessionStore: new MemorySessionStore(),
 });
 
 export function routerFor(ctx: Ctx, config: Config = ctx.config) {
-  return createRouter(config, createLogger('silent'));
+  return createRouter(config);
 }
 
 // ---- Running ----

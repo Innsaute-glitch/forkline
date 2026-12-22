@@ -2,11 +2,10 @@
 // a retired model, and the <synthetic> path.
 import { randomUUID } from 'node:crypto';
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
-import { MemorySessionStore } from '../../../src/router/memory-store.js';
 import type { QueryFn } from '../../../src/runner/index.js';
 import { run } from '../../../src/runner/index.js';
 import {
-  Failure, Skip, assert, assistant, chat, expected, has, mustReply, newPlan, padding, quote, resumePlan, routerFor,
+  Failure, Skip, assert, assistant, chat, expected, has, mustReply, newPlan, padding, quote,
   summarize, system, translateChat, user, withModel, type Ctx,
 } from '../harness.js';
 import type { Check } from './types.js';
@@ -67,7 +66,7 @@ export const check6: Check = {
 
 export const check7: Check = {
   id: '7',
-  title: 'snapshot: false - a changed system prompt applies on resume',
+  title: 'a changed system prompt applies to a chat already going',
   cost: 'Haiku x2',
   async run(ctx) {
     const one = translateChat(ctx, [system('x'), user('Go.')]);
@@ -76,13 +75,13 @@ export const check7: Check = {
     mustReply('first turn', firstTurn);
     assert(has(firstTurn.text, 'BLUE'), `first turn ignored the system prompt: ${quote(firstTurn.text)}`);
 
-    const two = translateChat(ctx, [system('x'), user('Go again.')]);
+    const two = translateChat(ctx, [system('x'), user('Go.'), assistant(firstTurn.text), user('Go again.')]);
     two.systemPrompt = ['Reply with exactly the single word GREEN and nothing else.'];
-    const resumed = await chat(ctx, two, resumePlan(firstTurn.plan));
-    mustReply('resumed turn', resumed);
+    const resumed = await chat(ctx, two);
+    mustReply('next turn', resumed);
     const word = expected(ctx, 'GREEN', 'PURPLE');
-    assert(has(resumed.text, word) && !has(resumed.text, 'BLUE'), `the changed system prompt did not apply on resume (wanted ${word}): ${quote(resumed.text)}`);
-    return `resumed reply ${quote(resumed.text, 40)}`;
+    assert(has(resumed.text, word) && !has(resumed.text, 'BLUE'), `the changed system prompt did not apply (wanted ${word}): ${quote(resumed.text)}`);
+    return `next reply ${quote(resumed.text, 40)}`;
   },
 };
 
@@ -92,10 +91,7 @@ export const check12: Check = {
   cost: 'Haiku, no tokens used',
   async run(ctx) {
     const t = translateChat(ctx, [system('Keep replies short.'), user('Hello')]);
-    const missing = randomUUID();
-    const result = await chat(ctx, t, {
-      case: 'B', sessionId: missing, sessionStore: new MemorySessionStore(), resume: missing, lockKey: null,
-    });
+    const result = await chat(ctx, t, newPlan('D'));
     assert(result.error !== null, `resuming a missing session produced a reply: ${quote(result.text)}`);
     const code = expected(ctx, 'session-stale', 'upstream');
     assert(result.error.code === code, `expected ${code}, got ${result.error.code}: ${quote(result.error.message)}`);

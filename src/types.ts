@@ -82,8 +82,6 @@ export interface TranslatedRequest {
   livePrompt: ChatItem & { role: 'user' };
   /** The client's tools. Absent when there are none or they are ignored. */
   tools?: ClientTool[];
-  /** The request ended on tool results, so `livePrompt` is Forkline's own note. Absent otherwise. */
-  endsOnToolResults?: true;
   params: RequestParams;
   /** De-duplicated, sorted ascending. */
   adjustments: string[];
@@ -108,7 +106,7 @@ export type BridgeErrorCode =
   | 'usage-limit' // 429, retryAfterSeconds when known
   | 'auth-failed' // 502 "Claude Code is not signed in"
   | 'model-mismatch' // 502 model guard
-  | 'session-stale' // 502 internal: reroute to D before any output
+  | 'session-stale' // 502 Claude Code did not find the stored chat
   | 'upstream' // 502 anything else
   | 'queue-full' // 503
   | 'timeout'; // 504
@@ -127,38 +125,22 @@ export interface ErrorBody {
 
 // ---- Router ----
 
-export type RouteCase = 'A' | 'B' | 'C' | 'D' | 'E';
+/**
+ * How the chat reaches Claude Code. E: all of it stored, the live message last. D and A are the
+ * `firstMessage: "plain"` fallback, with the live message sent as a prompt: D after a stored
+ * history, A with none.
+ */
+export type RouteCase = 'A' | 'D' | 'E';
 
 export interface RoutePlan {
   case: RouteCase;
-  /** Session the transcript lands in: seeded id for D and E, new id for A. B and C are unused (docs/task-5-store-design.md). */
   sessionId: string;
+  /** Holds the chat for D and E. Empty for A. */
   sessionStore: SessionStore;
-  /** SDK `resume`. Unset for A. */
-  resume?: string;
-  forkSession?: boolean;
-  resumeSessionAt?: string;
-  /** Per-session lock key. null in v0. */
-  lockKey: string | null;
-}
-
-export interface RouteOptions {
-  /** Always rebuild, used after `session-stale`. */
-  forceRebuild?: boolean;
-}
-
-export interface RouteRecord {
-  translated: TranslatedRequest;
-  plan: RoutePlan;
-  /** Exact visible text returned to the client. */
-  replyText: string;
 }
 
 export interface Router {
-  route(translated: TranslatedRequest, options?: RouteOptions): Promise<RoutePlan>;
-  /** Called only after `finished` with finishReason 'stop', no stop match and no disconnect. */
-  record(record: RouteRecord): Promise<void>;
-  close(): void;
+  route(translated: TranslatedRequest): Promise<RoutePlan>;
 }
 
 // ---- Runner ----

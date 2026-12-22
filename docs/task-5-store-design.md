@@ -20,17 +20,17 @@ Sonnet 5.5 showed the same pattern in the phone test log. Dropping it also means
 An earlier claim that the environment-block removal caused this caching was wrong: the table shows caching is the same either way. Earlier research measured a rebuilt turn caching only the system prompt (about 2,950 tokens written on a 3k chat). That wasn't reproduced here, and the reason wasn't found. The older test used a normal login and a different setup.
 
 ## If Anthropic closes the injected-text workaround
-**The store is not the fix.** If `buildSeedEntries` stops working, the environment, model and date text returns at the end of each request, which is confusing but harmless to caching (right-hand column), and costs about 360 tokens per request. Regression check 14 will fail, and that is the signal.
+**The store is not the fix.** Claude Code's environment, model and date text is switched off with two undocumented variables (since 2026-12-22; before that, with planted entries). If they stop working the text returns at the end of each request, which is confusing but harmless to caching (right-hand column), and costs about 360 tokens per request. Regression checks 13 and 14 will fail, and that is the signal.
 
 Try these first, in order:
-1. Seeds without `rendered`. In testing this moved the block to the earlier slot we seeded it in, away from the latest turn.
+1. The planted entries, from `git show 1948c17:src/transcript/index.ts` (`buildSeedEntries`) and the router of that commit.
 2. Check whether new SDK options or documented settings cover it.
 3. Stay on the last SDK version that works, for as long as its models are served.
 
 ## When the store would be worth revisiting
 - Regression check 6 fails: repeat requests stop being cached, so rebuilds become expensive.
 - Sessions start to hold something a rebuild can't recreate. Rebuilt history is text only.
-- Claude Code stops accepting seeded transcripts through `sessionStore`, which `@alpha` allows at any time. A store of real sessions would then be the only way to carry history, and case D, the core of this project, would need replacing.
+- Claude Code stops accepting seeded transcripts through `sessionStore`, which `@alpha` allows at any time. A store of real sessions would then be the only way to carry history, and rebuilding, the core of this project, would need replacing.
 
 Measure first: run the cache test above before and after. The store only helps if it sends different bytes from a rebuild, or if rebuilds stop working.
 
@@ -42,7 +42,7 @@ Measure first: run the cache test above before and after. The store only helps i
 - A store keeps private chat text on disk, so it needs retention.
 
 ## Still in the code
-The B and C types, `lockKey`, the limiter's lock path (tested) and the `router.record` no-op. Task 5 could be built without changing HTTP code.
+Nothing. The B and C cases, `lockKey`, the limiter's lock path and `router.record` were removed on 2026-12-22; commit `1948c17` still has them.
 
 ---
 

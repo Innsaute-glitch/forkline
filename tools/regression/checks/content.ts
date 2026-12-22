@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { SDK_VERSION } from '../../../src/constants.js';
 import { captureRequest, flattenMessages, systemBlocks, type CapturedBody } from '../capture.js';
 import {
-  assert, chat, expected, has, mustReply, quote, resumePlan, routerFor, system, translateChat, user, assistant,
+  assert, chat, expected, has, mustReply, quote, routerFor, system, translateChat, user, assistant,
   Failure, Skip, type Ctx,
 } from '../harness.js';
 import type { Check } from './types.js';
@@ -42,26 +42,24 @@ const COMMANDS = ['/help', '/init', '/me waves at the ferryman'];
 
 export const check9: Check = {
   id: '9',
-  title: '/help, /init and /me ... reach the model as written, on a new and a resumed session',
+  title: '/help, /init and /me ... reach the model as written, on a first message and on a rebuilt chat',
   cost: 'Haiku x6, tiny prompts',
   async run(ctx) {
     const lines: string[] = [];
     for (const command of COMMANDS) {
-      // New session: case E with firstMessage "seeded", case A with "plain".
       const fresh = translateChat(ctx, [system('Reply in at most one short sentence.'), user(command)]);
       const freshCap = await captureRequest(fresh, await routerFor(ctx, ctx.captureConfig).route(fresh), ctx.captureConfig);
-      checkLastUser('new session', command, freshCap.body, ctx);
+      checkLastUser('first message', command, freshCap.body, ctx);
       const first = await chat(ctx, fresh);
-      mustReply(`${command} on a new session`, first);
-      assert(first.startedModel !== null && first.totalInput > 0, `${command} on a new session never reached the model`);
+      mustReply(`${command} on a first message`, first);
+      assert(first.startedModel !== null && first.totalInput > 0, `${command} on a first message never reached the model`);
 
-      // Resumed session. The capture rebuilds a stored history (case D); the live run resumes the one just made (case B).
       const rebuilt = translateChat(ctx, [system('Reply in at most one short sentence.'), user('Hello.'), assistant('Hello.'), user(command)]);
       const rebuiltCap = await captureRequest(rebuilt, await routerFor(ctx, ctx.captureConfig).route(rebuilt), ctx.captureConfig);
-      checkLastUser('resumed session', command, rebuiltCap.body, ctx);
-      const again = await chat(ctx, fresh, resumePlan(first.plan));
-      mustReply(`${command} on a resumed session`, again);
-      assert(again.startedModel !== null && again.totalInput > 0, `${command} on a resumed session never reached the model`);
+      checkLastUser('rebuilt chat', command, rebuiltCap.body, ctx);
+      const again = await chat(ctx, rebuilt);
+      mustReply(`${command} on a rebuilt chat`, again);
+      assert(again.startedModel !== null && again.totalInput > 0, `${command} on a rebuilt chat never reached the model`);
       lines.push(command.split(' ')[0]!);
     }
     return `${lines.join(', ')} reached the model unchanged on both`;
@@ -163,7 +161,7 @@ export function makeCheck11(options: { recordBaseline: boolean }): Check {
       }
 
       const a = await chat(ctx, firstT);
-      mustReply('case A', a);
+      mustReply('first message', a);
       const r = await chat(ctx, rebuiltT);
       mustReply('rebuilt', r);
       const tokens = { firstMessage: a.totalInput, rebuilt: r.totalInput };

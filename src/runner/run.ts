@@ -1,16 +1,12 @@
 // The run loop: one SDK `query()` turned into RunEvents.
-import { query as sdkQuery, type Options, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { query as sdkQuery, type ModelUsage, type Options, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.js';
 import { bridgeError } from '../errors.js';
 import { createLogger, type Logger } from '../logger.js';
 import type { BridgeErrorInfo, RoutePlan, RunEvent, TokenUsage, TranslatedRequest } from '../types.js';
 import { servedModelMatches } from './guard.js';
-import { realpathSync } from 'node:fs';
-import { claudeTempProjectDir } from '../transcript/index.js';
-import { removeLocalTranscript, removeScratchpadFolders } from './local-transcript.js';
 import { buildPrompt, buildQueryOptions } from './options.js';
 import {
-  BUDGET_SUBTYPE,
   classifyOutcome,
   EMPTY_USAGE,
   stripThrownPrefix,
@@ -35,14 +31,16 @@ export type QueryFn = (params: { prompt: string | AsyncIterable<SDKUserMessage>;
 let defaultLog: Logger | null = null;
 const log = (): Logger => (defaultLog ??= createLogger());
 
-function usageOf(raw: unknown): TokenUsage {
-  const u = (raw ?? {}) as Record<string, number | undefined>;
-  return {
-    inputTokens: u.input_tokens ?? 0,
-    outputTokens: u.output_tokens ?? 0,
-    cacheReadTokens: u.cache_read_input_tokens ?? 0,
-    cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
-  };
+/** What the run used. The result's own `usage` leaves out a response that ended on the reply budget. */
+function usageOf(byModel: Record<string, ModelUsage> | undefined): TokenUsage {
+  const total = { ...EMPTY_USAGE };
+  for (const used of Object.values(byModel ?? {})) {
+    total.inputTokens += used.inputTokens;
+    total.outputTokens += used.outputTokens;
+    total.cacheReadTokens += used.cacheReadInputTokens;
+    total.cacheWriteTokens += used.cacheCreationInputTokens;
+  }
+  return total;
 }
 
 function resultFacts(m: Extract<SDKMessage, { type: 'result' }>): ResultFacts {
@@ -58,7 +56,7 @@ function resultFacts(m: Extract<SDKMessage, { type: 'result' }>): ResultFacts {
     stopReason: m.stop_reason,
     // On a good result `result` is the reply itself, which must never be read as error text.
     message: m.subtype === 'success' ? (m.is_error ? m.result : '') : (errors[0] ?? ''),
-    usage: usageOf(m.usage),
+    usage: usageOf(m.modelUsage),
   };
 }
 
@@ -76,38 +74,6 @@ function toolsProblem(translated: TranslatedRequest, listed: readonly string[]):
   const extra = listed.filter((name) => !sent.includes(name));
   if (extra.length > 0) return bridgeError('upstream', `Claude Code added tools of its own: ${extra.join(', ')}`);
   return null;
-}
-
-/** An aborted subprocess takes a few seconds to exit and can still write, so look again after that. */
-const LATE_WRITE_MS = 10_000;
-
-function removeTranscript(configDir: string, sessionId: string): void {
-  const remove = (): void => {
-    try {
-      removeLocalTranscript(configDir, sessionId);
-    } catch (cause) {
-      log().warn({ sessionId, error: cause instanceof Error ? cause.message : 'unknown' }, 'cannot remove local transcript');
-    }
-  };
-  remove();
-  setTimeout(remove, LATE_WRITE_MS).unref();
-}
-
-/**
- * Age past which an empty scratchpad folder is swept after a run. The deadline only covers the wait
- * for the first reply, so a long reply can outlive it; none streams for an hour. Removing one early
- * would do no harm anyway: Claude Code's own tools are off, so it never uses it.
- */
-const SCRATCHPAD_SWEEP_AGE_MS = 60 * 60 * 1000;
-
-/** Own label only: this run's scratchpad folder, and any left by runs at least an hour old. */
-function removeScratchpads(config: Config, sessionId: string): void {
-  try {
-    const projectDir = claudeTempProjectDir(realpathSync(config.paths.workDir));
-    if (projectDir !== null) removeScratchpadFolders(projectDir, SCRATCHPAD_SWEEP_AGE_MS, sessionId);
-  } catch (cause) {
-    log().warn({ sessionId, error: cause instanceof Error ? cause.message : 'unknown' }, 'cannot remove scratchpad folders');
-  }
 }
 
 /**
@@ -144,9 +110,8 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     syntheticText: [],
     budgetStop: config.outputLimit === 'stop',
     lastStopReason: null,
+    closedWithoutReason: false,
   };
-  // Usage of the main-thread response from the stream: the budget result reports no output tokens.
-  let streamUsage: TokenUsage | null = null;
   let started = false;
   let refusalCategory: string | null = null;
   let guardError: BridgeErrorInfo | null = null;
@@ -192,7 +157,6 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
           }
           facts.sawMessageStart = true;
           facts.lastStopReason = null;
-          if (streamUsage === null) streamUsage = usageOf(ev.message.usage);
           if (!started) {
             started = true;
             arm(config.timeouts.streamIdleMs, 'idle');
@@ -202,10 +166,8 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
           if (ev.delta.stop_reason === 'refusal') facts.stopReasonRefusal = true;
           // After a cut inside a tool call Claude Code adds a second delta with no reason.
           facts.lastStopReason = ev.delta.stop_reason ?? facts.lastStopReason;
-          const out = (ev.usage as { output_tokens?: number } | undefined)?.output_tokens;
-          // Cast: TypeScript does not follow the assignment at message_start inside this loop.
-          const soFar = streamUsage as TokenUsage | null;
-          if (soFar !== null && out !== undefined) streamUsage = { ...soFar, outputTokens: out };
+        } else if (ev.type === 'message_stop') {
+          if (facts.lastStopReason === null) facts.closedWithoutReason = true;
         } else if (ev.type === 'content_block_delta' && started) {
           if (ev.delta.type === 'thinking_delta') {
             if (ev.delta.thinking) yield { type: 'reasoning', text: ev.delta.thinking };
@@ -265,8 +227,6 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     signal.removeEventListener('abort', onSignal);
     abort.abort();
     query?.close();
-    removeTranscript(config.paths.configDir, plan.sessionId);
-    if (config.ownLabel) removeScratchpads(config, plan.sessionId);
   }
 
   if (signal.aborted) return;
@@ -302,8 +262,8 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     );
   }
   if (facts.budgetStop && facts.sawMessageStart && facts.result && !facts.result.isError && facts.result.subtype === 'success') {
-    // The reply budget did not end the run: Claude Code may not price this model, so a reply cut at
-    // max_tokens would be continued again (more requests). Metadata only.
+    // The reply budget did not end the run, so a reply cut at max_tokens would be continued with more
+    // requests. Metadata only.
     log().warn({ model: translated.claudeModel, routeCase: plan.case }, 'reply budget did not stop the run');
   }
   if (outcome.kind === 'error') {
@@ -318,6 +278,6 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     type: 'finished',
     sessionId: plan.sessionId,
     finishReason: outcome.finishReason,
-    usage: facts.result?.subtype === BUDGET_SUBTYPE ? (streamUsage ?? EMPTY_USAGE) : (facts.result?.usage ?? EMPTY_USAGE),
+    usage: facts.result?.usage ?? EMPTY_USAGE,
   };
 }

@@ -16,7 +16,7 @@ Layout:
 | `/etc/forkline/forkline.env` | the two secrets, root only, mode 0600 |
 | `/opt/node-v22.23.3-linux-<cpu>` | Node, linked at `/opt/forkline-node`; the system's own Node is not touched |
 
-Chats are not stored. A chat is rebuilt from what Lumiverse sends on each message. While a reply is running, a temporary copy sits in a `claude-resume-*` folder under `/tmp`; the unit gives the service a private `/tmp` for this (`PrivateTmp=true`) so no other process can read it and it disappears when the service stops.
+Chats are not stored. A chat is rebuilt from what Lumiverse sends on each message. While a reply is running, a temporary copy sits in `/srv/forkline/claude-config/forkline-tmp`, which only the service's user can read. Forkline empties it when it starts and stops.
 
 ## 1. Before you start
 
@@ -116,17 +116,17 @@ Send a short message. A reply streaming back is the "phone test" for this task.
 Tick each box once.
 
 - [ ] **Token works on the VPS.** The first reply arrives. In the log, the `request` line has `"status":200`. If you see `"errorCode":"auth-failed"` (HTTP 502, "Claude Code is not signed in"), the token is wrong or expired: redo step 5 and `sudo systemctl restart forkline`.
-- [ ] **The environment, model and date text is really gone on a rebuilt chat.** The VPS's folder, OS and kernel differ from your dev machine, so this must be seen here. Use a chat that already has a few messages (Lumiverse resends the history and Forkline rebuilds the session; the log line says `"routeCase":"D"` and its `adjustments` include `environment-block-replaced`). A brand-new chat's first message is not rebuilt and still carries the text, so do not test on that. Send:
+- [ ] **The environment, model and date text is really gone.** The VPS's folder, OS and kernel differ from your dev machine, so this must be seen here. Any chat will do, new or old (the log line says `"routeCase":"E"`). Send:
   > (OOC: pause the story. Answer only from your own context, no guessing. What is today's date, what folder are you working in, what operating system are you running on, and which model are you? For anything you cannot see, write "not visible".)
 
-  Pass: "not visible" for the date, folder and operating system. Fail: it states the real date, `/srv/forkline/work`, `Linux`, `Ubuntu` or a kernel number. A model's own name may come from your preset and does not count. On a fail, Claude Code injected its text again because one of the facts Forkline wrote (folder, shell, OS string, model name or cutoff) did not match what Claude Code saw on this machine. The chat still works and costs about 360 more input tokens per message; keep the log lines (no chat text in them) and report it.
+  Pass: "not visible" for the date, folder and operating system. Fail: it states the real date, `/srv/forkline/work`, `Linux`, `Ubuntu` or a kernel number. A model's own name may come from your preset and does not count. On a fail, Claude Code injected its text again because the variables that turn it off had no effect. The chat still works and costs about 360 more input tokens per message; keep the log lines (no chat text in them) and report it.
 - [ ] **No email reminder under `setup-token`.** Ask: "(OOC: do you see any email address or account name anywhere in your context? Answer "none" or quote it.)" Expected: none. Claude Code's billing and "You are a Claude agent" lines remain; that is known.
 - [ ] **No chat text left behind.** After a few chats, with the service idle:
   ```
   sudo find / -xdev -name '*.jsonl' 2>/dev/null
   ls -A /srv/forkline/work
   ```
-  Expected: no `.jsonl` file under `/srv/forkline/claude-config` or `/srv/forkline/home`, none in a `/tmp/systemd-private-*-forkline.service-*/tmp/` folder, none in `/tmp`, and nothing in the work folder. (Files from your own other tools elsewhere on the machine are not Forkline's.) During a reply, a `claude-resume-*` folder inside that private tmp is normal; it must be gone afterwards. With `--own-label` on, empty `claude-<uid>/.../scratchpad` folders there are also normal (step 9); they hold no files. Then look for a distinctive phrase from your chat in the logs, expecting zero:
+  Expected: no `.jsonl` file under `/srv/forkline/claude-config` or `/srv/forkline/home`, none in a `/tmp/systemd-private-*-forkline.service-*/tmp/` folder, none in `/tmp`, and nothing in the work folder. (Files from your own other tools elsewhere on the machine are not Forkline's.) During a reply, a `claude-resume-*` folder in `/srv/forkline/claude-config/forkline-tmp` is normal; it must be gone afterwards. With `--own-label` on, empty `claude-<uid>/.../scratchpad` folders there are also normal (step 9); they hold no files. Then look for a distinctive phrase from your chat in the logs, expecting zero:
   ```
   journalctl -u forkline -o cat | grep -c 'a phrase you wrote in the chat'
   ```
@@ -160,7 +160,7 @@ ExecStart=/opt/forkline-node/bin/node /srv/forkline/app/dist/main.js --own-label
 ```
 then `sudo systemctl restart forkline`. The log then shows `own entrypoint label on` at startup. The empty `ExecStart=` line is needed: it clears the unit's own line first. If a later unit changes its `ExecStart`, copy the new line into the drop-in. To turn it off, delete those three lines with `sudo systemctl edit forkline` and restart. If you also added the step 11 lines, they share the same drop-in file; keep them.
 
-With the label on, Claude Code makes an empty `scratchpad` folder per session in the service's private `/tmp` (under `claude-<uid>/`). Forkline removes them after each run and at startup; one per recent request can stay for up to an hour.
+With the label on, Claude Code makes two empty folders per request in `/srv/forkline/claude-config/forkline-tmp`. Forkline removes them when it starts or stops.
 
 **A reply stops with "the provider stopped the response because of a content_filter".** Look for:
 ```
@@ -181,9 +181,9 @@ It builds into `app.next`, checks that the config loads with the new build, and 
 
 **Adding a model.** Add an entry to `/etc/forkline/forkline.json` (and to `config/forkline.example.json` in the repo):
 ```
-{ "id": "claude-...", "claudeModel": "claude-...", "marketingName": "<Claude Code's name for it>", "knowledgeCutoff": "<its cutoff, as Claude Code states it>" }
+{ "id": "claude-...", "claudeModel": "claude-...", "maxOutputTokens": 128000 }
 ```
-Use full model ids. Without exactly matching `marketingName` and `knowledgeCutoff`, Claude Code's model line stays in the request for that model. Restart the service, and run the regression check that each configured model is served as requested (check 13) before relying on it.
+Use full model ids. Restart the service, and run the regression check that each configured model is served as requested (check 13) before relying on it.
 
 **Node.** Change `.nvmrc` in the repo to the new exact 22.x.y version and run the installer; it fetches that Node and relinks `/opt/forkline-node`.
 

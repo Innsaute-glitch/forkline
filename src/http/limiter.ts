@@ -12,15 +12,9 @@ export type SlotResult =
   | { ok: false; reason: 'queue-full'; error: BridgeErrorInfo }
   | { ok: false; reason: 'aborted' };
 
-export type LockResult =
-  | { ok: true; release: () => void; /** True when another holder had to finish first. */ waited: boolean }
-  | { ok: false; reason: 'aborted' };
-
 export interface Limiter {
   /** Takes one run slot, waits in the queue, or fails with queue-full. */
   acquireSlot(signal?: AbortSignal): Promise<SlotResult>;
-  /** Takes the per-session lock for `key`, in arrival order. */
-  acquireLock(key: string, signal?: AbortSignal): Promise<LockResult>;
   stats(): { active: number; queued: number };
 }
 
@@ -31,16 +25,9 @@ interface SlotWaiter {
   signal: AbortSignal | undefined;
 }
 
-interface LockWaiter {
-  resolve: (result: LockResult) => void;
-  onAbort: (() => void) | null;
-  signal: AbortSignal | undefined;
-}
-
 export function createLimiter(config: LimiterConfig): Limiter {
   let active = 0;
   const queue: SlotWaiter[] = [];
-  const locks = new Map<string, LockWaiter[]>();
 
   const queueFull = (message: string): SlotResult => ({
     ok: false,
@@ -101,46 +88,8 @@ export function createLimiter(config: LimiterConfig): Limiter {
     });
   }
 
-  function makeLockRelease(key: string): () => void {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const waiters = locks.get(key);
-      const next = waiters?.shift();
-      if (next) {
-        if (next.onAbort) next.signal?.removeEventListener('abort', next.onAbort);
-        next.resolve({ ok: true, release: makeLockRelease(key), waited: true });
-      } else {
-        locks.delete(key);
-      }
-    };
-  }
-
-  function acquireLock(key: string, signal?: AbortSignal): Promise<LockResult> {
-    if (signal?.aborted) return Promise.resolve({ ok: false, reason: 'aborted' });
-    const waiters = locks.get(key);
-    if (!waiters) {
-      locks.set(key, []);
-      return Promise.resolve({ ok: true, release: makeLockRelease(key), waited: false });
-    }
-    return new Promise<LockResult>((resolve) => {
-      const waiter: LockWaiter = { resolve, signal, onAbort: null };
-      if (signal) {
-        waiter.onAbort = () => {
-          const index = waiters.indexOf(waiter);
-          if (index >= 0) waiters.splice(index, 1);
-          resolve({ ok: false, reason: 'aborted' });
-        };
-        signal.addEventListener('abort', waiter.onAbort, { once: true });
-      }
-      waiters.push(waiter);
-    });
-  }
-
   return {
     acquireSlot,
-    acquireLock,
     stats: () => ({ active, queued: queue.length }),
   };
 }

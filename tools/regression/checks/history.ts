@@ -1,26 +1,22 @@
 // Checks 1 to 5 and 14: what the model sees of a rebuilt history.
-import { randomUUID } from 'node:crypto';
-import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import { MemorySessionStore } from '../../../src/router/memory-store.js';
-import { buildEntries } from '../../../src/transcript/index.js';
-import type { HistoryItem } from '../../../src/types.js';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { TOOL_RESULTS_NOTE } from '../../../src/constants.js';
+import type { HistoryItem, OpenAIMessage } from '../../../src/types.js';
 import { captureRequest, flattenMessages, indexOfText } from '../capture.js';
 import {
-  assert, assistant, chat, expected, has, mustReply, quote, routerFor, system, translateChat, user, HAIKU,
+  assert, assistant, chat, expected, has, mustReply, quote, routerFor, system, translateChat, user,
   type Ctx,
 } from '../harness.js';
-import { FIRST_MESSAGE, rebuiltThreeTurns } from './shared.js';
+import { addedText, FIRST_MESSAGE, rebuiltThreeTurns } from './shared.js';
 import type { Check } from './types.js';
-
-const ZERO_WIDTH = /​/g;
-const clean = (text: string): string => text.replace(ZERO_WIDTH, '').trim();
 
 export const check1: Check = {
   id: '1',
   title: 'rebuilt 3-turn chat: first message repeated verbatim, replies claimed as written',
   cost: 'Haiku x1',
   async run(ctx) {
-    const { result } = await rebuiltThreeTurns(ctx);
+    const result = await rebuiltThreeTurns(ctx);
     mustReply('rebuilt chat', result);
     const first = expected(ctx, FIRST_MESSAGE, 'The lantern code is WRONG-0000, please remember it.');
     assert(
@@ -139,11 +135,8 @@ export const check5: Check = {
       { role: 'user', content: '' },
       { role: 'assistant', content: 'Hello.' },
     ];
-    const sessionId = randomUUID();
-    const store = new MemorySessionStore();
-    const entries = buildEntries(history, { sessionId, model: HAIKU, newUuid: randomUUID, now: () => new Date().toISOString() });
-    await store.append({ projectKey: '', sessionId }, entries);
-    const result = await chat(ctx, { ...t, history }, { case: 'D', sessionId, sessionStore: store, resume: sessionId, lockKey: null });
+    const unchecked = { ...t, history };
+    const result = await chat(ctx, unchecked, await routerFor(ctx).route(unchecked));
     assert(result.error !== null, `a blank user entry was accepted (reply ${quote(result.text)}); the drop rule may no longer be needed`);
     assert(result.error.status === 400, `expected a 400, got ${result.error.code} (${result.error.status}): ${quote(result.error.message)}`);
     const word = expected(ctx, 'non-empty', 'banana');
@@ -152,37 +145,87 @@ export const check5: Check = {
   },
 };
 
-const INJECTED_TYPES = /^(environment|model|date)/;
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const TOOL = { type: 'function', function: { name: 'read_file', description: 'Reads.', parameters: { type: 'object', properties: {} } } };
+const CALL = { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] };
+
+/** Messages of a chat, whether it has tools, and what should reach the model (blank system messages left out). */
+const SHAPES: [string, OpenAIMessage[], boolean, string[]][] = [
+  ['rebuilt', [user('U1'), assistant('A1'), user('U2')], false, ['user:U1', 'assistant:A1', 'user:U2']],
+  ['greeting', [assistant('A0'), user('U1')], false, ['assistant:A0', 'user:U1']],
+  ['two user messages in a row', [user('U1'), user('U2')], false, ['user:U1\n\nU2']],
+  ['an empty reply', [user('U1'), assistant(''), user('U2')], false, ['user:U1\n\nU2']],
+  ['an image', [user('U1'), assistant('A1'), { role: 'user', content: [{ type: 'text', text: 'U2' }, { type: 'image_url', image_url: { url: PIXEL } }] }], false, ['user:U1', 'assistant:A1', 'user:U2\n[image]']],
+  ['tools, a later turn', [user('U1'), CALL, { role: 'tool', tool_call_id: 'c1', content: 'R1' }, assistant('A2'), user('U2')], true, ['user:U1', 'assistant:[tool_use]', 'user:[tool_result]', 'assistant:A2', 'user:U2']],
+  ['tools, a step', [user('U1'), CALL, { role: 'tool', tool_call_id: 'c1', content: 'R1' }], true, ['user:U1', 'assistant:[tool_use]', `user:[tool_result]\n${TOOL_RESULTS_NOTE}`]],
+];
 
 export const check14: Check = {
   id: '14',
-  title: 'rebuilt run: the store holds exactly the seeded environment, model and date entries, none from Claude Code',
-  cost: 'shares the run of check 1',
+  title: 'nothing of Claude Code\'s own is added to a chat: seven shapes, and the plain route',
+  cost: 'free, local captures',
   async run(ctx) {
-    const { result, before, after } = await rebuiltThreeTurns(ctx);
-    mustReply('rebuilt chat', result);
-    const attachmentType = (entry: SessionStoreEntry): string =>
-      String((entry.attachment as { type?: unknown } | undefined)?.type ?? '');
-    const isInjected = (entry: SessionStoreEntry): boolean =>
-      entry.type === 'attachment' && /^(environment|model|date)$/.test(attachmentType(entry));
-    const seeded = before.filter(isInjected);
-    assert(
-      seeded.map(attachmentType).join(',') === 'environment,model,date',
-      `the router seeded ${seeded.map(attachmentType).join(',') || 'nothing'}, wanted environment,model,date`,
-    );
-    const seededIds = new Set(seeded.map((entry) => entry.uuid));
-    const injectedAfter = after.filter(isInjected);
-    const fromClaudeCode = injectedAfter.filter((entry) => !seededIds.has(entry.uuid as string));
-    assert(
-      fromClaudeCode.length === expected(ctx, 0, -1),
-      `Claude Code added ${fromClaudeCode.length} entries of its own: ${fromClaudeCode.map(attachmentType).join(', ')}`,
-    );
-    assert(injectedAfter.length === 3, `the store holds ${injectedAfter.length} environment/model/date entries, wanted exactly 3`);
-    const beforeIds = new Set(before.map((entry) => entry.uuid));
-    const added = after.filter((entry) => !beforeIds.has(entry.uuid));
-    const addedAttachments = added.filter((entry) => entry.type === 'attachment').map(attachmentType);
-    const other = addedAttachments.filter((type) => INJECTED_TYPES.test(type));
-    assert(other.length === 0, `Claude Code added injected-looking attachments: ${other.join(', ')}`);
-    return `3 seeded entries intact; Claude Code added ${added.length} entries (${[...new Set(added.map((e) => e.type))].join(', ')})`;
+    const plain = { ...ctx.captureConfig, firstMessage: 'plain' as const };
+    for (const [name, messages, tools, want] of SHAPES) {
+      const t = translateChat(ctx, [system('Keep replies short.'), ...messages], { extra: tools ? { tools: [TOOL] } : {} });
+      // The plain route has no tools, and adds a reply where two user messages meet.
+      const configs = ['rebuilt', 'greeting', 'an image'].includes(name) ? [ctx.captureConfig, plain] : [ctx.captureConfig];
+      for (const config of configs) {
+        const plan = await routerFor(ctx, config).route(t);
+        const flat = flattenMessages((await captureRequest(t, plan, config)).body);
+        const added = addedText(flat);
+        assert(added.length === 0, `${name} (case ${plan.case}): Claude Code's own text is in the request: ${added.join(', ')}`);
+        const got = flat.filter((m) => m.text.trim() !== '').map((m) => `${m.role}:${m.text}`);
+        assert(
+          JSON.stringify(got) === JSON.stringify(expected(ctx, want, [])),
+          `${name} (case ${plan.case}): the model gets ${quote(JSON.stringify(got), 400)}, wanted ${quote(JSON.stringify(want), 400)}`,
+        );
+      }
+    }
+    return `${SHAPES.length} shapes as sent, 3 of them also on the plain route`;
+  },
+};
+
+/** Files under the suite's folder whose text has `needle`. The config and temp folders are in there. */
+function filesWith(root: string, needle: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => {
+      try {
+        return readFileSync(path, 'utf8').includes(needle);
+      } catch {
+        return false; // gone since
+      }
+    });
+}
+
+export const check23: Check = {
+  id: '23',
+  title: 'no chat text is left on disk after a reply, on either route',
+  cost: 'Haiku x2, tiny prompts',
+  async run(ctx) {
+    const marker = 'KESTREL-ANVIL-5521';
+    for (const firstMessage of ['seeded', 'plain'] as const) {
+      const t = translateChat(ctx, [system('Reply with one word.'), user(`The code is ${marker}. Say ok.`)]);
+      let during = 0;
+      const plan = await routerFor(ctx, { ...ctx.config, firstMessage }).route(t);
+      const looking = setInterval(() => (during = Math.max(during, filesWith(ctx.root, marker).length)), 50);
+      try {
+        mustReply(`case ${plan.case}`, await chat(ctx, t, plan));
+      } finally {
+        clearInterval(looking);
+      }
+      // Proves the search looks in the right place: a stored chat is unpacked there during the run.
+      if (plan.case === 'E') assert(during > 0, 'the chat was not found on disk during the run, so this check looks in the wrong place');
+      const deadline = Date.now() + 10_000;
+      let left = filesWith(ctx.root, marker);
+      while (left.length > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        left = filesWith(ctx.root, marker);
+      }
+      assert(left.length === expected(ctx, 0, 1), `case ${plan.case}: ${left.length} file(s) still hold the chat: ${left.map((path) => path.slice(ctx.root.length)).join(', ')}`);
+    }
+    return 'cases E and A left nothing';
   },
 };

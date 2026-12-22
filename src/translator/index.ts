@@ -25,9 +25,8 @@ export function translate(request: ChatRequest, config: Config): TranslateResult
     ...new Set([
       ADJUSTMENT.systemHeaderAdded,
       ...(folds ? [ADJUSTMENT.systemPositionChanged] : []),
-      // The router replaces this text on every seeded run: a rebuilt chat (D) and, with
-      // firstMessage "seeded", a first message (E). Case A, the "plain" first message, keeps it.
-      ...(config.firstMessage === 'seeded' || split.value.history.length > 0 ? [ADJUSTMENT.environmentBlockReplaced] : []),
+      // Claude Code's own environment, model and date text is switched off on every run.
+      ADJUSTMENT.environmentBlockReplaced,
       ...split.value.adjustments,
       ...resolved.value.adjustments,
     ]),
@@ -61,7 +60,6 @@ export function translate(request: ChatRequest, config: Config): TranslateResult
       params: resolved.value.params,
       adjustments,
       ...(tools.length > 0 ? { tools } : {}),
-      ...(split.value.endsOnToolResults ? { endsOnToolResults: true as const } : {}),
     },
   };
 }

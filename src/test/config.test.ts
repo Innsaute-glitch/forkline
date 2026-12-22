@@ -10,7 +10,6 @@ describe('config', () => {
     const config = goldenConfig();
     expect(config.systemHeader).toBe(DEFAULT_SYSTEM_HEADER);
     expect(config.adjustments).toBe('report');
-    expect(config.retention).toEqual({ forkTtlMinutes: 60, headTtlDays: 7, sweepIntervalMinutes: 10 });
     expect(config.concurrency.maxActive).toBe(2);
     expect(config.timeouts).toEqual({ streamIdleMs: 90_000, deadlineMs: 600_000 });
     expect(config.limits.bodyBytes).toBe(10 * 1024 * 1024);
@@ -24,6 +23,13 @@ describe('config', () => {
     expect(parseStartArgs(['--own-label'])).toEqual({ ownLabel: true });
     expect(() => parseStartArgs(['--own-lable'])).toThrow(ConfigError);
     expect(() => parseStartArgs(['--own-label', 'extra'])).toThrow(/Unknown start argument: extra/);
+  });
+
+  it('still loads a config file with the settings that are no longer used', () => {
+    const raw = base();
+    const models = (raw.models as Record<string, unknown>[]).map((model) => ({ ...model, marketingName: 'X', knowledgeCutoff: 'June 2026' }));
+    const old = { ...raw, models, retention: { forkTtlMinutes: 60, headTtlDays: 7, sweepIntervalMinutes: 10 } };
+    expect(parseConfig(old, TEST_ENV).models).toHaveLength(models.length);
   });
 
   it('expands ~ in paths', () => {

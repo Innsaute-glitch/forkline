@@ -1,18 +1,13 @@
 // Check 17: the seeded first message (case E).
-import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { captureRequest, flattenMessages } from '../capture.js';
 import { assert, chat, expected, has, mustReply, quote, routerFor, system, translateChat, user } from '../harness.js';
+import { addedText } from './shared.js';
 import type { Check } from './types.js';
 
-const ZERO_WIDTH = /​/g;
-const clean = (text: string): string => text.replace(ZERO_WIDTH, '').trim();
 const NOTE = '### Note\nThe harbour bell is painted blue.';
-/** Text Claude Code adds itself when its environment, model or date text is not replaced. */
-const INJECTED = ['# Environment', 'You are powered by', "Today's date", 'No response requested.', 'Continue from where you left off.'];
-
 export const check17: Check = {
   id: '17',
-  title: 'first message (case E): only the message and the fillers reach the model; a system entry after it lands after it, and is used',
+  title: 'first message (case E): only the message reaches the model; a system entry after it lands after it, and is used',
   cost: 'Haiku x1, plus local captures',
   async run(ctx) {
     const shapes: string[] = [];
@@ -29,10 +24,9 @@ export const check17: Check = {
       const wantRoles = expected(ctx, 'user,system', 'system,user');
       assert(roles === wantRoles, `${label}: request messages are ${roles}, wanted ${wantRoles}: ${quote(JSON.stringify(flat))}`);
       assert(flat[0]!.text === 'Say ok.', `${label}: the user message reached the model as ${quote(flat[0]!.text)}`);
-      const after = clean(flat[1]!.text);
+      const after = flat[1]!.text.trim();
       assert(note ? after.includes(note) : after === '', `${label}: the system message after it is ${quote(after)}`);
-      const everything = flat.map((m) => m.text).join('\n');
-      const found = INJECTED.filter((text) => everything.includes(text));
+      const found = addedText(flat);
       assert(found.length === 0, `${label}: Claude Code's own text is in the request: ${found.join(', ')}`);
       shapes.push(`${label}: ${roles}`);
     }
@@ -47,12 +41,6 @@ export const check17: Check = {
     assert(result.plan.case === 'E', `the live run was case ${result.plan.case}, wanted E`);
     const colour = expected(ctx, 'blue', 'green');
     assert(has(result.text, colour), `the reply did not use the note (wanted ${colour}): ${quote(result.text)}`);
-    // The seeds held: Claude Code added no environment, model or date entries of its own.
-    const entries = (await result.plan.sessionStore.load({ projectKey: '', sessionId: result.plan.sessionId })) ?? [];
-    const injectedType = (entry: SessionStoreEntry): string =>
-      entry.type === 'attachment' ? String((entry.attachment as { type?: unknown } | undefined)?.type ?? '') : '';
-    const injected = entries.filter((entry) => /^(environment|model|date)$/.test(injectedType(entry)));
-    assert(injected.length === 3, `the store holds ${injected.length} environment/model/date entries after the run, wanted the 3 seeds`);
     return `${shapes.join('; ')}; live reply used the note, ${result.totalInput} input tokens`;
   },
 };

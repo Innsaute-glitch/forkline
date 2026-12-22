@@ -7,7 +7,6 @@ import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ENV } from '../../constants.js';
 import { parseConfig, type Config } from '../../config.js';
-import { createLogger } from '../../logger.js';
 import { createRouter } from '../../router/index.js';
 import { collect, readFixture } from '../../test/helpers.js';
 import type { RunEvent, TranslatedRequest } from '../../types.js';
@@ -27,7 +26,7 @@ function translated(name: string, live?: string): TranslatedRequest {
 }
 
 async function go(t: TranslatedRequest, signal = new AbortController().signal, queryFn?: QueryFn, cfg: Config = config) {
-  const router = createRouter(cfg, createLogger('silent'));
+  const router = createRouter(cfg);
   const plan = await router.route(t);
   const events = await collect(run({ translated: t, plan, config: cfg, signal }, queryFn));
   return { events, plan };
@@ -54,10 +53,7 @@ const children = (): string[] => {
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'forkline-live-'));
   mkdirSync(join(root, 'work'));
-  const raw = readFixture<{ models: Record<string, unknown>[] } & Record<string, unknown>>('golden/config.json');
-  for (const model of raw.models) {
-    if (model.claudeModel === HAIKU) Object.assign(model, { marketingName: 'Haiku 5.5', knowledgeCutoff: 'June 2026' });
-  }
+  const raw = readFixture<Record<string, unknown>>('golden/config.json');
   raw.paths = { workDir: join(root, 'work'), configDir: join(root, 'config') };
   config = parseConfig(raw, { [ENV.apiKey]: 'live-test-key-0123456789', [ENV.claudeToken]: process.env[ENV.claudeToken] ?? '' });
 });
@@ -89,7 +85,7 @@ describe.skipIf(!process.env[ENV.claudeToken])('runner against real Claude Code 
   it('abort stops the subprocess and ends with no terminal event', async () => {
     const t = translated('edit', 'Write a long story of 600 words about a lighthouse.');
     const controller = new AbortController();
-    const router = createRouter(config, createLogger('silent'));
+    const router = createRouter(config);
     const plan = await router.route(t);
     const events: RunEvent[] = [];
     for await (const e of run({ translated: t, plan, config, signal: controller.signal })) {
@@ -103,7 +99,7 @@ describe.skipIf(!process.env[ENV.claudeToken])('runner against real Claude Code 
 
   it('return() also stops the subprocess', async () => {
     const t = translated('edit', 'Write a long story of 600 words about a lighthouse.');
-    const router = createRouter(config, createLogger('silent'));
+    const router = createRouter(config);
     const plan = await router.route(t);
     const gen = run({ translated: t, plan, config, signal: new AbortController().signal });
     await gen.next();
@@ -128,16 +124,6 @@ describe.skipIf(!process.env[ENV.claudeToken])('runner against real Claude Code 
     expect(events).toEqual([{ type: 'error', error: expect.objectContaining({ code: 'model-mismatch', status: 502 }) }]);
   });
 
-  it('keeps the environment, model and date text out of a rebuilt chat', async () => {
-    const { events, plan } = await go(translated('edit'));
-    expect(events.at(-1)?.type).toBe('finished');
-    const entries = (await plan.sessionStore.load({ projectKey: 'x', sessionId: plan.sessionId })) ?? [];
-    const count = (kind: string) =>
-      entries.filter((entry) => (entry.attachment as { type?: string } | undefined)?.type === kind).length;
-    // Exactly our seeds: Claude Code added none of its own.
-    expect([count('environment'), count('model'), count('date')]).toEqual([1, 1, 1]);
-  });
-
   it('sends /help to the model as written', async () => {
     const { events } = await go(translated('first-message-plain', '/help'));
     expect(events[0]?.type).toBe('started');
@@ -151,15 +137,15 @@ describe.skipIf(!process.env[ENV.claudeToken])('runner against real Claude Code 
     t.params.effort = 'low';
     t.params.maxOutputTokens = null;
     const { events, plan } = await go(t);
-    expect(plan.case).toBe('D');
+    expect(plan.case).toBe('E');
     expect(events.at(-1)).toMatchObject({ type: 'finished', finishReason: 'stop' });
   });
 
   it('returns session-stale for a session the store does not have', async () => {
     const t = translated('edit', 'Say hi.');
-    const router = createRouter(config, createLogger('silent'));
+    const router = createRouter(config);
     const plan = await router.route(t);
-    const missing = { ...plan, sessionId: '11111111-2222-4333-8444-555555555555', resume: '11111111-2222-4333-8444-555555555555' };
+    const missing = { ...plan, sessionId: '11111111-2222-4333-8444-555555555555' };
     const events = await collect(run({ translated: t, plan: missing, config, signal: new AbortController().signal }));
     expect(events).toEqual([{ type: 'error', error: expect.objectContaining({ code: 'session-stale' }) }]);
   });

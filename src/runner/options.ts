@@ -2,14 +2,13 @@
 import type { Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.js';
 import { toContent } from '../transcript/index.js';
-import { CLAUDE_ENV, OWN_ENTRYPOINT_LABEL, REPLY_BUDGET_USD } from '../constants.js';
+import { CLAUDE_ENV, REPLY_BUDGET_USD } from '../constants.js';
 import type { RoutePlan, TranslatedRequest } from '../types.js';
 import { CLIENT_SERVER, clientToolServer } from './client-tools.js';
 import { buildSubprocessEnv } from './env.js';
 
 /**
- * Options for one run. `sessionId` goes only to A and C: the SDK rejects it together with
- * `resume` unless `forkSession` is set. `fallbackModel` is never set.
+ * Options for one run. `sessionId` goes only to A: the SDK rejects it together with `resume`. `fallbackModel` is never set.
  */
 export function buildQueryOptions(
   translated: TranslatedRequest,
@@ -42,38 +41,12 @@ export function buildQueryOptions(
   };
   // Stops Claude Code after the first response, so a reply cut at max_tokens costs one request.
   if (config.outputLimit === 'stop') options.maxBudgetUsd = REPLY_BUDGET_USD;
-  switch (plan.case) {
-    case 'A':
-      options.sessionId = plan.sessionId;
-      break;
-    case 'B':
-    case 'D':
-      options.resume = requireResume(plan);
-      break;
-    case 'E':
-      // The live message is the seeded session's last, unanswered entry: Claude Code runs it as the
-      // turn. Only for E: on a rebuilt chat ending without a reply it would start a turn of its own.
-      options.resume = requireResume(plan);
-      options.env = { ...options.env, [CLAUDE_ENV.resumeInterruptedTurn]: '1' };
-      break;
-    case 'C':
-      options.resume = requireResume(plan);
-      options.sessionId = plan.sessionId;
-      options.forkSession = true;
-      if (plan.resumeSessionAt !== undefined) options.resumeSessionAt = plan.resumeSessionAt;
-      break;
-  }
-  // Only D and E are seeded for this session id, which is what holds back the scratchpad text a
-  // custom label adds. A has no seeds and C forks under a new id, so they keep `sdk-ts`.
-  if (config.ownLabel && (plan.case === 'D' || plan.case === 'E')) {
-    options.env = { ...options.env, [CLAUDE_ENV.entrypoint]: OWN_ENTRYPOINT_LABEL };
-  }
+  if (plan.case === 'A') options.sessionId = plan.sessionId;
+  else options.resume = plan.sessionId;
+  // The live message is the stored chat's last, unanswered entry: Claude Code runs it as the turn.
+  // Only for E: on a stored history ending without a reply it would start a turn of its own.
+  if (plan.case === 'E') options.env = { ...options.env, [CLAUDE_ENV.resumeInterruptedTurn]: '1' };
   return options;
-}
-
-function requireResume(plan: RoutePlan): string {
-  if (!plan.resume) throw new Error(`route plan for case ${plan.case} has no resume session`);
-  return plan.resume;
 }
 
 /**

@@ -1,6 +1,5 @@
-// Transcript entries for rebuilt history (case D).
+// Transcript entries for a chat rebuilt from the client's request.
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import { INJECTED_TEXT_FILLER } from '../constants.js';
 import type { ChatItem, HistoryItem, MessageContent } from '../types.js';
 
 export interface EntryContext {
@@ -36,10 +35,6 @@ export function toContent(content: MessageContent): string | ContentBlock[] {
 function assistantText(content: MessageContent): string {
   if (typeof content === 'string') return content;
   return content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-}
-
-function systemText(content: MessageContent): string {
-  return assistantText(content);
 }
 
 /** Turns history into chained transcript entries. Pure given `ctx`. */
@@ -86,13 +81,11 @@ export function buildEntries(history: HistoryItem[], ctx: EntryContext): Session
       });
     } else {
       // A system message inside the conversation becomes a real system message in the request.
-      // `session_context`, not `date`: a seeded `date` attachment makes Claude Code compare it with
-      // today, then either announce a changed date or drop its own date line.
       entries.push({
         ...base,
         type: 'attachment',
         attachment: { type: 'session_context', context: {} },
-        rendered: [{ content: systemText(item.content) }],
+        rendered: [{ content: assistantText(item.content) }],
         renderedRole: 'system',
       });
     }
@@ -102,106 +95,11 @@ export function buildEntries(history: HistoryItem[], ctx: EntryContext): Session
 }
 
 /**
- * Claude Code's temp folder for sessions run in `workDir`: `/tmp/claude-<uid>/<workDir with every
- * non-alphanumeric as '-'>`. The subprocess gets no TMPDIR, so the root is always `/tmp`. Null
- * where there is no uid (not POSIX). Under a non-SDK entrypoint label it makes an empty
- * `<sessionId>/scratchpad` folder here for each session id it uses, and names it in its environment.
- */
-export function claudeTempProjectDir(workDir: string, uid: number | null = process.getuid?.() ?? null): string | null {
-  if (uid === null) return null;
-  return `/tmp/claude-${uid}/${workDir.replace(/[^a-zA-Z0-9]/g, '-')}`;
-}
-
-/** The scratchpad path Claude Code reports for one session. If this stops matching, check 19 fails. */
-export function scratchpadPath(workDir: string, sessionId: string, uid: number | null = process.getuid?.() ?? null): string | null {
-  const dir = claudeTempProjectDir(workDir, uid);
-  return dir === null ? null : `${dir}/${sessionId}/scratchpad`;
-}
-
-/** Claude Code shortens longer folder names in a way Forkline does not reproduce. */
-const MAX_PROJECT_NAME = 200;
-
-/** Why the own label can't keep its promise on this machine, or null when it can. */
-export function ownLabelProblem(workDir: string, uid: number | null = process.getuid?.() ?? null): string | null {
-  if (uid === null) return 'no user id on this system, so the scratchpad path cannot be seeded';
-  if (workDir.length > MAX_PROJECT_NAME) {
-    return `the work folder path is over ${MAX_PROJECT_NAME} characters, so the scratchpad path cannot be seeded`;
-  }
-  return null;
-}
-
-/** What Claude Code would report itself. It compares these exactly before skipping its own text. */
-export interface SeedFacts {
-  workDir: string;
-  platform: string;
-  shell: string;
-  osVersion: string;
-  /** Local date, YYYY-MM-DD. */
-  today: string;
-  /** Null leaves Claude Code's model line in the request. */
-  identity: { modelId: string; marketingName: string; knowledgeCutoff: string } | null;
-  /**
-   * The scratchpad path Claude Code reports under a custom entrypoint label. Seeded so it does not
-   * send it as an `# Environment update`. Null leaves the snapshot without the key, as before.
-   */
-  scratchpadDirectory: string | null;
-}
-
-/**
- * Entries that make Claude Code treat its environment, model and date text as already sent, with
- * filler rendered in its place. Goes after the history, chained from `parentUuid`.
- */
-export function buildSeedEntries(
-  parentUuid: string | null,
-  facts: SeedFacts,
-  ctx: EntryContext,
-): SessionStoreEntry[] {
-  const attachments: Record<string, unknown>[] = [
-    {
-      type: 'environment',
-      snapshot: {
-        workingDirectory: facts.workDir,
-        isWorktree: false,
-        isGitRepo: false,
-        additionalWorkingDirectories: [],
-        platform: facts.platform,
-        shell: facts.shell,
-        osVersion: facts.osVersion,
-        // Claude Code's own tools are always off, and it reports this even with client tools. Without
-        // it, Claude Code 2.1.354 sends "You have no tools..." as an `# Environment update`.
-        hasNoTools: true,
-        ...(facts.scratchpadDirectory === null ? {} : { scratchpadDirectory: facts.scratchpadDirectory }),
-      },
-    },
-  ];
-  if (facts.identity) attachments.push({ type: 'model', identity: facts.identity });
-  attachments.push({ type: 'date', date: facts.today });
-
-  const entries: SessionStoreEntry[] = [];
-  let parent = parentUuid;
-  for (const attachment of attachments) {
-    const uuid = ctx.newUuid();
-    entries.push({
-      parentUuid: parent,
-      uuid,
-      timestamp: ctx.now(),
-      sessionId: ctx.sessionId,
-      type: 'attachment',
-      attachment,
-      rendered: [{ content: INJECTED_TEXT_FILLER }],
-      renderedRole: 'system',
-    });
-    parent = uuid;
-  }
-  return entries;
-}
-
-/**
  * Case E: the live message as the last, unanswered transcript entry. Claude Code runs it as the
  * turn (with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`), so no prompt is sent. The two `queueSkip...`
  * fields are what Claude Code stores for a prompt sent with `verbatimPrompts`: without them `/help`
- * is answered locally and `/init` is replaced. The timestamp must be now: Claude Code ignores an
- * interrupted prompt older than 6 hours. Pure given `ctx`.
+ * is answered locally and `/init` is replaced. The timestamp must be now: Claude Code can ignore an
+ * old interrupted turn. Pure given `ctx`.
  */
 export function buildLiveEntry(
   parentUuid: string | null,

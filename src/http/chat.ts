@@ -11,12 +11,10 @@ import { translate } from '../translator/index.js';
 import type {
   BridgeErrorInfo,
   ChatRequest,
-  RoutePlan,
   Router,
   RunEvent,
   StreamContext,
   StreamResult,
-  TranslatedRequest,
 } from '../types.js';
 import { prepend } from './first-event.js';
 import type { Limiter } from './limiter.js';
@@ -105,7 +103,6 @@ export function createChatHandler(deps: ChatDeps) {
     raw.on('close', onClose);
 
     let slot = null as { release: () => void } | null;
-    let lock = null as { key: string; release: () => void } | null;
     /** True once the response was sent, or taken over with hijack(). */
     let taken = false;
     let adjustmentsValue: string | null = null;
@@ -137,21 +134,6 @@ export function createChatHandler(deps: ChatDeps) {
       return reply;
     };
 
-    const startRun = (translated: TranslatedRequest, plan: RoutePlan): RunGenerator =>
-      run({ translated, plan, config, signal: ctl.signal });
-
-    /** Releases the held lock unless `key` is the one held, then takes `key` if not null. */
-    const swapLock = async (key: string | null): Promise<{ ok: boolean; waited: boolean }> => {
-      if (lock?.key === key) return { ok: true, waited: false };
-      lock?.release();
-      lock = null;
-      if (key === null) return { ok: true, waited: false };
-      const got = await limiter.acquireLock(key, ctl.signal);
-      if (!got.ok) return { ok: false, waited: false };
-      lock = { key, release: got.release };
-      return { ok: true, waited: got.waited };
-    };
-
     const recordUsage = (result: StreamResult | null) => {
       if (!result) return;
       if (result.usage) {
@@ -163,25 +145,6 @@ export function createChatHandler(deps: ChatDeps) {
         };
       }
       if (result.error) rec.errorCode ??= result.error.code;
-    };
-
-    /** Step 7. Never changes the response; a failure is only logged. */
-    const maybeRecord = async (
-      translated: TranslatedRequest,
-      plan: RoutePlan,
-      result: StreamResult | null,
-      clientStayed: boolean,
-    ) => {
-      if (!result || !clientStayed) return;
-      if (result.finishReason !== 'stop' || result.stopMatched || result.error) return;
-      try {
-        await router.record({ translated, plan, replyText: result.replyText });
-      } catch (err) {
-        log.warn(
-          { requestId, error: err instanceof Error ? err.message : 'unknown' },
-          'record failed',
-        );
-      }
     };
 
     try {
@@ -208,32 +171,13 @@ export function createChatHandler(deps: ChatDeps) {
       if (clientGone) return sendNothing();
 
       // ---- Step 3: route ----
-      let plan = await router.route(translated);
+      const plan = await router.route(translated);
       rec.routeCase = plan.case;
       if (clientGone) return sendNothing();
 
-      // ---- Step 4: lock; after a wait, route again once ----
-      const firstLock = await swapLock(plan.lockKey);
-      if (!firstLock.ok) return sendNothing();
-      if (firstLock.waited) {
-        plan = await router.route(translated);
-        rec.routeCase = plan.case;
-        if (!(await swapLock(plan.lockKey)).ok) return sendNothing();
-      }
-      if (clientGone) return sendNothing();
-
-      // ---- Step 5: run, and look at the first event before sending anything ----
-      gen = startRun(translated, plan);
-      let first = await gen.next();
-      if (!first.done && first.value.type === 'error' && first.value.error.code === 'session-stale') {
-        await gen.return(undefined);
-        plan = await router.route(translated, { forceRebuild: true });
-        rec.routeCase = plan.case;
-        if (!(await swapLock(plan.lockKey)).ok) return sendNothing();
-        if (clientGone) return sendNothing();
-        gen = startRun(translated, plan);
-        first = await gen.next();
-      }
+      // ---- Step 4: run, and look at the first event before sending anything ----
+      gen = run({ translated, plan, config, signal: ctl.signal });
+      const first = await gen.next();
 
       if (first.done) {
         // No event at all: an abort (nothing to say), or a runner bug.
@@ -287,29 +231,23 @@ export function createChatHandler(deps: ChatDeps) {
             if (!raw.write(frame)) await drained(raw);
           }
         } finally {
-          // Captured before end(): a client closing right after [DONE] still counts as connected.
-          const clientStayed = !clientGone;
           if (!raw.destroyed && !raw.writableEnded) raw.end();
           if (clientGone) rec.errorCode ??= CLIENT_DISCONNECTED;
           else if (ctl.signal.aborted && !stopMatched) rec.errorCode ??= SERVER_SHUTDOWN;
           recordUsage(done.result);
-          await maybeRecord(translated, plan, done.result, clientStayed);
         }
         return reply;
       }
 
       // ---- Non-streaming: nothing is sent until toCompletion returns ----
       const completion = await toCompletion(events, ctxFor());
-      const clientStayed = !clientGone;
       recordUsage(done.result);
       if (clientGone) return sendNothing();
       if (!completion.ok) return sendError(completion.error);
       taken = true;
       rec.status = 200;
       rec.firstByteMs ??= elapsed();
-      const sent = reply.status(200).send(completion.body);
-      await maybeRecord(translated, plan, done.result, clientStayed);
-      return sent;
+      return reply.status(200).send(completion.body);
     } catch (err) {
       log.error({ requestId, err }, 'chat request failed');
       rec.errorCode ??= 'upstream';
@@ -320,7 +258,6 @@ export function createChatHandler(deps: ChatDeps) {
       if (!raw.writableEnded) raw.destroy();
       return reply;
     } finally {
-      lock?.release();
       slot?.release();
       raw.off('close', onClose);
       inflight.delete(ctl);

@@ -27,10 +27,6 @@
     {
       "role": "assistant",
       "content": "\"Not since the storm.\" *She hands you a blanket.*"
-    },
-    {
-      "role": "assistant",
-      "content": ""
     }
   ],
   "livePrompt": {
@@ -45,6 +41,7 @@
     "includeUsage": true
   },
   "adjustments": [
+    "blank-assistant-dropped",
     "environment-block-replaced",
     "max-tokens-capped",
     "model-defaulted",

@@ -178,16 +178,12 @@ export function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 export interface FakeRouter extends Router {
   route: ReturnType<typeof vi.fn<Router['route']>>;
-  record: ReturnType<typeof vi.fn<Router['record']>>;
-  close: ReturnType<typeof vi.fn<Router['close']>>;
 }
 
-export function planFor(lockKey: string | null = null, sessionId: string = randomUUID()): RoutePlan {
+export function planFor(sessionId: string = randomUUID()): RoutePlan {
   return {
-    case: 'D',
+    case: 'E',
     sessionId,
-    resume: sessionId,
-    lockKey,
     sessionStore: { append: async () => {}, load: async () => null },
   };
 }
@@ -195,8 +191,6 @@ export function planFor(lockKey: string | null = null, sessionId: string = rando
 export function fakeRouter(route?: Router['route']): FakeRouter {
   return {
     route: vi.fn<Router['route']>(route ?? (async () => planFor())),
-    record: vi.fn<Router['record']>(async () => {}),
-    close: vi.fn<Router['close']>(() => {}),
   };
 }
 
