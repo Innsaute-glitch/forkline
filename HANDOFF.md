@@ -8,14 +8,13 @@ Read this first if you are a new session or a new agent. It should be enough to 
 
 Last updated 2026-12-22.
 
-- **Status:** v0 is finished and passed a real phone test through Lumiverse on Sonnet 5.5: edits, swipes, continue, stop mid-reply, reasoning display, cache reads and system prompt changes. That test was on engine 0.3.318 and has not been repeated since.
-- **Simplification (2026-12-22): built and merged into `main`.** Contract version 13. Every chat now takes one route, Claude Code's added text is switched off with two env variables instead of matched entries, and about 400 lines of source are gone (800 with tests and tools). Checked with 378 unit tests, the 8 live tests and all 23 regression checks (13 models served; the 3 Fable models skipped for credits). Check 2 (Haiku quoting its own greeting) misses now and then on identical requests: that is the model. Not tried yet: Lumiverse and LumiAgent themselves. Old config files still load.
-- **Own entrypoint label (2026-12-13):** start flag `--own-label`, off by default. See Open items.
-- **Wave tooling (2026-12-13):** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` (local; moved to the simplification merge on 2026-12-22). Merged into `main` (988fa65) and pushed; the merged branches are deleted.
-- **Client tools (2026-12-22): built and merged into `main`.** Contract version 12. 395 unit tests; `check:scope` shows no change for requests without tools; the regression run passes except check 2, a known Haiku miss (it fails now and then on identical requests). An agent loop over HTTP edited a made-up card on Haiku 5.5 and Sonnet 5.5. Not tried yet: Lumiverse and LumiAgent themselves. An existing config needs `"clientTools": true` added to its models by hand.
-- **Engine:** Agent SDK 0.3.354, which bundles Claude Code 2.1.354. The pin is exact. Upgraded from 0.3.346 on 2026-12-22 to stay current.
+- **Status:** v0 is finished. A real phone test through Lumiverse on Sonnet 5.5 passed (edits, regenerations, continue, stop mid-reply, reasoning display, cache reads, system prompt changes), but on engine 0.3.318, and it has not been repeated. Lumiverse and LumiAgent have not been tried since client tools and the simplification.
+- **Simplification (2026-12-22):** contract version 13, merged into `main`. Every chat takes one route and Claude Code's added text is switched off with two env variables. 378 unit tests, the 8 live tests and all 23 regression checks passed (13 models served; the 3 Fable models skipped for credits). Check 2 (Haiku quoting its own first reply) misses now and then on identical requests: that is the model. Old config files still load.
+- **Own entrypoint label:** start flag `--own-label`, off by default. See Open items.
+- **Wave tooling:** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` is local, at the simplification merge.
+- **Client tools (2026-12-22):** merged into `main`. An agent loop over HTTP edited a made-up file on Haiku 5.5 and Sonnet 5.5. An existing config needs `"clientTools": true` added to its models by hand.
+- **Engine:** Agent SDK 0.3.354, which bundles Claude Code 2.1.354. The pin is exact. Since 0.3.346, an API refusal for another reason, such as a blocked IP address, should no longer show as `auth-failed`; not seen live, and it may matter on the VPS.
 - **New models (2026-12-22):** `claude-opus-5-6` and `claude-sonnet-5-6` are in both configs. The default model is still `claude-sonnet-5-5`. A server with its own config file needs them added there.
-- **Engine before that:** Agent SDK 0.3.346, upgraded from 0.3.345 on 2026-12-13 to stay current; nothing in it was needed. A local capture of first-message, rebuilt and case A chats showed the same messages, system blocks, tools and request count as 2.1.345. Only the billing line's version, the user-agent and a new `cc_entrypoint` field in the request's `metadata.user_id` changed; that field is not prompt text and costs no tokens. One fix may help on the VPS: an API refusal for another reason, such as a blocked IP address, no longer looks like a sign-in failure, so it should stop showing as `auth-failed` ("Claude Code is not signed in"). Not seen live. Before that: 0.3.345 was taken for the 2.1.339 fix of the first message after a resume sometimes being sent, and counted, twice.
 - **Models:** Opus 4.5 retires on 2027-01-22. Remove it from the configs then.
 - **Not done yet:** the VPS deployment. `deploy/` has never run on a real server.
 - **License:** PolyForm Noncommercial 1.0.0. Say "source-available", never "open source".
@@ -36,7 +35,7 @@ These are decisions, not suggestions. Don't change them without asking.
 10. **Live calls:** Haiku (`claude-haiku-5-5`) freely, but keep prompts small. An agent once sent a 414k-token prompt, and that burned real limits. Other models only for the check that each model is served as requested, or with the owner's OK. Stop on a usage-limit error rather than retrying.
 11. **Ask first** before anything costly or public: pushing, touching the VPS, or sending anything outside this machine.
 12. **Never put private content in tracked files.** Fixtures are invented. No real chat text, character names, IP addresses or secrets.
-13. **Keep the README general.** Roleplay is the owner's own use case, so public docs describe a general chat bridge.
+13. **Keep public docs general.** Describe a general chat bridge. Don't present any one use as what it is for.
 14. **Write plainly.** The owner dislikes stock AI phrasing, and specifically the word "caveats".
 
 ## Files you may not have
@@ -54,7 +53,7 @@ These are gitignored and exist only on the owner's machine. A fresh clone doesn'
 | `scripts/` | `log.sh`, which appends a line to `tasks/log.tsv` |
 | `secrets/forkline.env` | `FORKLINE_API_KEY` and `FORKLINE_CLAUDE_TOKEN`. Never print it |
 | `tools/captures/` | Private chat captures. Never open it |
-| `reference/` | Cloned reference projects. Never open `reference/SillyTavern-ClaudeSubscription/`, which is AGPL. `reference/Lumiverse/` is read-only, for checking client behaviour; copy nothing |
+| `reference/` | Cloned reference projects. `CLAUDE.md` names one that must never be opened because it is AGPL. `reference/Lumiverse/` is read-only, for checking client behaviour; copy nothing |
 
 If those files exist, add new findings to `plan-brief.md` as well as here. If they don't, this file is the record.
 
@@ -167,7 +166,7 @@ Each of these took measurement. Trust them over intuition, and re-measure after 
 
 **Made-up replies.** Where a stored history ends without a reply, or an assistant message is empty, Claude Code puts in an assistant turn saying `No response requested.` Case E avoids the first, and the translator drops empty assistant messages (`blank-assistant-dropped`).
 
-**Caching.** It works on content, not sessions, so a rebuild gets the same hits a stored session would. On 17k tokens: swipe 100%, next turn 82 to 84%, edit 47 to 48% (the system prompt only), changed preset 0%. This doesn't depend on the injected-text removal. An early research note said rebuilds cached only the system prompt; that couldn't be reproduced, and the reason is unknown.
+**Caching.** It works on content, not sessions, so a rebuild gets the same hits a stored session would. On 17k tokens: regenerate 100%, next turn 82 to 84%, edit 47 to 48% (the system prompt only), changed system prompt 0%. This doesn't depend on the injected-text removal. An early research note said rebuilds cached only the system prompt; that couldn't be reproduced, and the reason is unknown.
 
 **System message positions.** In the request, a system message only exists right after a user message.
 - One that follows a user message stays.
@@ -175,13 +174,13 @@ Each of these took measurement. Trust them over intuition, and re-measure after 
 - With no user message before it, Claude Code wraps it as a user message in `<system-reminder>` tags and adds `No response requested.`.
 - Opus 4.7, 4.6, 4.5, Sonnet 4.6, 4.5 and Haiku 4.5 fold system entries into the user message in front of the live message. `claude-sonnet-5` wraps each entry in `<system-reminder>` tags.
 - Twelve entry formats were tried and none keeps a slot directly before a user message without something worse. `system-position-changed` reports these cases.
-- The lorebook's position depends on the client's preset, so never assume it is at the end.
+- The position of a client's changing context depends on the client's preset, so never assume it is at the end.
 
-**Short notes after the latest message can be ignored.** One short plain sentence alone in that slot: Haiku 1/5, Sonnet 5.5 0/5. With a `###` heading, 5/5 on both. In a 13-entry lorebook, 15/15. Two messages up, 15/15. More text in the same message helps, and the real environment block used to do that by accident. The owner decided to leave this: it is a model matter.
+**Short notes after the latest message can be ignored.** One short plain sentence alone in that slot: Haiku 1/5, Sonnet 5.5 0/5. With a `###` heading, 5/5 on both. In a block of 13 entries, 15/15. Two messages up, 15/15. More text in the same message helps, and the real environment block used to do that by accident. The owner decided to leave this: it is a model matter.
 
 **Refusals.** Fable, Opus 5 and 5.5, Sonnet 5.5 and Haiku 5.5 have safety classifiers separate from the model. A refusal arrives as `model_refusal_no_fallback` plus `stop_reason: 'refusal'` plus `is_error: true`, with no text, and Forkline reports `content_filter`. `reasoning_extraction` fires when a preset asks for thinking or a plan in the reply; the fix is in the preset. The `model refused` log line has the category.
 
-**Continue.** Lumiverse's real Continue action ends on the assistant reply, then a system nudge, with no user message. A resumed turn must end on a user message, so the translator keeps the reply in history and sends the last system message as the live prompt, reported as `continue-nudge-as-user`. A plain assistant prefill with nothing after it is still a 400. A zero-width user message plus the system nudge was tested instead: the API accepted it, but all 5 Haiku replies began "Mira's voice trailed off" and dropped the sentence, while the nudge as a user message mostly finished it. Lumiverse's Empty Send Nudge is a different path: a user message, which must not be blank or the chat ends on an assistant message and gets a 400.
+**Continue.** Lumiverse's real Continue action ends on the assistant reply, then a system nudge, with no user message. A resumed turn must end on a user message, so the translator keeps the reply in history and sends the last system message as the live prompt, reported as `continue-nudge-as-user`. A plain assistant prefill with nothing after it is still a 400. A zero-width user message plus the system nudge was tested instead: the API accepted it, but all 5 Haiku replies restarted with a new line and dropped the unfinished sentence, while the nudge as a user message mostly finished it. Lumiverse's Empty Send Nudge is a different path: a user message, which must not be blank or the chat ends on an assistant message and gets a 400.
 
 **Lumiverse.**
 - It treats `length` and `content_filter` as failed generations, and it fails a stream with no `finish_reason`. So stop-string matches end with `stop`.
@@ -189,13 +188,13 @@ Each of these took measurement. Trust them over intuition, and re-measure after 
 - Its Claude tokenizer predates Opus 4.7, so it counts about 25 to 30% low.
 - It can't resolve MagicDNS names, so it needs the Tailscale IP.
 - It sends `model: "none"` until a model is picked.
-- Roleplay text runs about 2.9 characters per token, so the usual divide-by-4 estimate is low.
+- Chat prose has measured about 2.9 characters per token, so the usual divide-by-4 estimate is low.
 
 ## Testing without spending usage
 
 To see the exact request Claude Code builds, point `ANTHROPIC_BASE_URL` at a throwaway server on `127.0.0.1` with a dummy `CLAUDE_CODE_OAUTH_TOKEN`. Record the body, return a 400, and forward nothing. `tools/regression/capture.ts` does this. Claude Code retries after a 400, so expect several identical requests. Never send the real token there. A capture isn't a real API call, so confirm anything important on Haiku afterwards.
 
-Test with enough runs. Several conclusions here were wrong after one or two runs, and small invented notes behave differently from a real lorebook.
+Test with enough runs. Several conclusions here were wrong after one or two runs, and small invented notes behave differently from a client's real context.
 
 ## Decisions already made
 
@@ -217,7 +216,7 @@ Don't reopen these without new evidence.
 
 - **VPS deployment.** The owner follows `deploy/RUNBOOK.md`. Agents never connect to the VPS. Still unverified there: `setup-token` auth, the hardened unit, and whether the injected text stays gone and the email reminder stays absent.
 - **Termux.** `deploy/TERMUX.md` covers running on Android inside `proot-distro` Ubuntu. It has never been run, so arm64, `proot` speed, the added text staying out inside `proot` and Android killing the process are all unknown. Plain Termux can't work because Claude Code has no Android build, and patching the binary to load there is ruled out by the owner's rule 2.
-- **The owner's main preset** has planning instructions that trigger `reasoning_extraction`. They plan to rework it.
+- **Planning instructions in a preset** trigger `reasoning_extraction`. The owner plans to rework theirs.
 - **Fable models** ran a rebuilt chat for the first time on 2026-11-10: one small rebuilt chat each in check 13, with correct recall, plus a local capture showing no injected text for Fable 5.2 and 5.1. Nothing longer has been tried on them, and why the credits rejection stopped is unknown.
 - **Never seen live:** a context-too-long error, a real usage-limit rejection, a refusal arriving mid-reply. The unit of `resetsAt` is assumed to be seconds.
 - **Own entrypoint label (off by default).** Forkline normally leaves `CLAUDE_CODE_ENTRYPOINT` unset, so the SDK labels every request `sdk-ts`. Public A/B tests (anthropics/claude-code#97074) show `sdk-*` labels use the 5-hour window about 1.6 to 2.9 times as fast as interactive or custom labels; the weekly effect is small or absent. Anthropic hasn't said whether this is intended, and the label setting is undocumented. Unverified: whether the meter really drains slower for Forkline's cache-read-heavy chats, and the VPS. `CLAUDE_CODE_ENTRYPOINT_ON_REQUESTS` is read only for `claude-desktop-3p`; ignore it.
@@ -226,8 +225,7 @@ Don't reopen these without new evidence.
 - **Engine findings** (2026-11-10, from reading the 2.1.322 binary, then local captures and a few Haiku calls). What is not marked as built is not in the code.
   - *Images.* An image over about 2000 px is resized and gets a size note that no switch removes.
   - *Older models: tried and rejected.* `CLAUDE_CODE_FORCE_MID_CONVERSATION_SYSTEM=1` makes Claude Code send real system messages to the models that fold them, but the API refused them for Haiku 4.5 and Claude Code fell back to folding after a wasted request. Don't use it.
-  - *Output limit: built 2026-12-12 as the budget ending* (see Rules the code must keep). Measured first: no switch; `UserPromptSubmit` doesn't fire for continuations; each continuation is a new request with a hidden `Output token limit hit. Resume directly…` reminder (4 requests per cut reply); abort doesn't stop them; SIGKILL at the cut is a race (wins on an idle host, lost 0/15 with Forkline's process starved). `maxBudgetUsd: 1e-9` gave 1 request in every offline run (idle, CPU-loaded, pinned, starved) and live on Haiku (`num_turns` 1 against 4). Lumiverse saves the partial text and shows its output-limit notice on `length`.
-  - *Output limit, earlier note (2.1.322).* No switch stops the three auto-continues. The first cut-off shows as a `message_delta` with `stop_reason: "max_tokens"` before any continuation, so the runner could stop there and report `length`. Measured on Haiku: an abort at that point is not instant, and Claude Code still streamed about 2 s of a continuation, so the runner must stop reading rather than rely on the abort.
+  - *Output limit: built 2026-12-12 as the budget ending* (see Rules the code must keep). Measured first: no switch stops the three auto-continues; `UserPromptSubmit` doesn't fire for continuations; each continuation is a new request with a hidden `Output token limit hit. Resume directly…` reminder (4 requests per cut reply); abort doesn't stop them; SIGKILL at the cut is a race (wins on an idle host, lost 0/15 with Forkline's process starved). `maxBudgetUsd: 1e-9` gave 1 request in every offline run (idle, CPU-loaded, pinned, starved) and live on Haiku (`num_turns` 1 against 4). Lumiverse saves the partial text and shows its output-limit notice on `length`.
   - *No way found:* sampling parameters, and resuming inside an assistant reply.
 - **Client tools: what is left.** Try LumiAgent on the phone. Tools stay off for Fable (untested) and for Opus and Sonnet 4.x and Haiku 4.5 (untested; the 4.5 models probably refuse a step after a tool call). `tool_choice` is ignored: Claude Code has no option for it, and forcing a call is a 400 on Opus 5.5, Sonnet 5.5 and Fable. Loading more tools mid-chat changes the tool list, so the cache starts over.
 - **Claude Code's own web tools: not recommended.** WebSearch costs hidden side requests (about 15k tokens each), needs the budget ending off, and adds a "Sources:" list. WebFetch fetches model-chosen URLs from the host's IP, private addresses included.

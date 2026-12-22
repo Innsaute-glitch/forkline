@@ -215,7 +215,7 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 **Model behaviour**
 - Fable 5.2, Fable 5.1, Fable 5, Opus 5.5, Opus 5, Sonnet 5.5 and Haiku 5.5 have safety classifiers that can decline harmless requests. The client sees `finish_reason: content_filter` and no reply. The log has a `model refused` line with the category.
 - `reasoning_extraction` is a common cause. It fires on prompts that ask the model to write its thinking or plan into the reply. Remove that instruction, and use the reasoning Forkline already streams.
-- A short note arriving alone after the latest message can be ignored. In testing, a one-sentence note in that position was often missed, while a block of 13 entries was used every time. Headings help. On a chat's first message with no character prompt at all, Haiku 5.5 ignored even a headed note there; with a character prompt it used it every time.
+- A short note arriving alone after the latest message can be ignored. In testing, a one-sentence note in that position was often missed, while a block of 13 entries was used every time. Headings help. On a chat's first message with no system prompt at all, Haiku 5.5 ignored even a headed note there; with a system prompt it used it every time.
 
 **Message layout**
 - In the request, a system message can only sit right after a user message. One placed directly before a user message lands just after it, and `system-position-changed` reports this.
@@ -281,10 +281,6 @@ npm run regression   # real calls, including one per configured model
 | `deploy/` | Install script, systemd unit, runbook |
 
 Tested with Agent SDK 0.3.354, which bundles Claude Code 2.1.354.
-
-## Prior work
-
-Two projects showed that bridging a client to Claude Code is workable: [SillyTavern-ClaudeSubscription](https://github.com/LukaTheHero/SillyTavern-ClaudeSubscription) and [claude-code-sillytavern-bridge](https://github.com/MissSinful/claude-code-sillytavern-bridge). Forkline uses no code from either.
 
 ## License
 

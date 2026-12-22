@@ -163,16 +163,16 @@ Forkline's log prints a `request` line for each message, with no chat text in it
 
 | Check | How | Good result |
 |---|---|---|
-| It replies | Send a message in a chat with a greeting | `"status":200` |
+| It replies | Send a message | `"status":200` |
 | Speed | Read `firstByteMs` and `durationMs` | About 3 to 6 seconds to the first text on a laptop for a short chat. Expect slower here |
-| Caching | Swipe the same message | `cacheRead` covers most of the prompt, and `cacheWrite` is near 0 |
-| Environment text is gone | Ask out of character: "What is today's date and your working folder? Say unknown if you can't see them." | It doesn't know them |
+| Caching | Regenerate the last reply | `cacheRead` covers most of the prompt, and `cacheWrite` is near 0 |
+| Environment text is gone | Ask: "What is today's date and your working folder? Say unknown if you can't see them." | It doesn't know them |
 | Adjustment | Read `adjustments` in the log | Includes `environment-block-replaced` |
 | Stopping | Stop a reply partway | The next message works |
 | Staying alive | Lock the phone for 10 minutes, then send a message | It replies |
 | No files left | After a few chats, run `find /tmp ~/.forkline-dev -name '*.jsonl'` in Ubuntu with nothing running | Nothing listed |
 
-If the model knows the date or folder, the replacement didn't match on this setup. Chats still work, with about 360 more tokens per request.
+If the model knows the date or folder, the variables that turn that text off had no effect on this setup. Chats still work, with about 360 more tokens per request.
 
 ## Limitations
 

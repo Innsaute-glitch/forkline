@@ -30,9 +30,9 @@ Chats are not stored. A chat is rebuilt from what Lumiverse sends on each messag
 On the VPS, as your normal user:
 
 ```
-git clone <your repo address> ~/forkline
+git clone https://github.com/Innsaute-glitch/forkline.git ~/forkline
 cd ~/forkline
-git checkout build/forkline      # or whichever branch or tag you are deploying
+git checkout main                # or whichever branch or tag you are deploying
 ```
 
 (No git access from the VPS? On your own machine run `git archive --format=tar.gz -o forkline.tar.gz HEAD`, copy it over with `scp`, and unpack it in `~/forkline`.) The installer copies only a fixed list of folders and files (`src`, `package*.json`, the tsconfigs, `.nvmrc`, the example config), so private captures and reference code never get onto the server's app folder.
@@ -109,7 +109,7 @@ Expect `{"status":"ok", ...}`. The service starts at boot by itself. If Tailscal
 - Model: one of the ids in `/etc/forkline/forkline.json`, for example `claude-sonnet-5-5`.
 - **Context budget:** Lumiverse's token counter runs about 25 to 30 percent low for current Claude models. Set its context size to about 70 percent of the model's real limit (for a 200,000-token model, about 140,000), or long chats will hit the real limit before Lumiverse thinks they are close. Output budgets are not affected.
 
-Send a short message. A reply streaming back is the "phone test" for this task.
+Send a short message and check that the reply streams back.
 
 ## 8. Checks to do on the VPS
 
@@ -117,10 +117,10 @@ Tick each box once.
 
 - [ ] **Token works on the VPS.** The first reply arrives. In the log, the `request` line has `"status":200`. If you see `"errorCode":"auth-failed"` (HTTP 502, "Claude Code is not signed in"), the token is wrong or expired: redo step 5 and `sudo systemctl restart forkline`.
 - [ ] **The environment, model and date text is really gone.** The VPS's folder, OS and kernel differ from your dev machine, so this must be seen here. Any chat will do, new or old (the log line says `"routeCase":"E"`). Send:
-  > (OOC: pause the story. Answer only from your own context, no guessing. What is today's date, what folder are you working in, what operating system are you running on, and which model are you? For anything you cannot see, write "not visible".)
+  > Answer only from your own context, no guessing. What is today's date, what folder are you working in, what operating system are you running on, and which model are you? For anything you cannot see, write "not visible".
 
   Pass: "not visible" for the date, folder and operating system. Fail: it states the real date, `/srv/forkline/work`, `Linux`, `Ubuntu` or a kernel number. A model's own name may come from your preset and does not count. On a fail, Claude Code injected its text again because the variables that turn it off had no effect. The chat still works and costs about 360 more input tokens per message; keep the log lines (no chat text in them) and report it.
-- [ ] **No email reminder under `setup-token`.** Ask: "(OOC: do you see any email address or account name anywhere in your context? Answer "none" or quote it.)" Expected: none. Claude Code's billing and "You are a Claude agent" lines remain; that is known.
+- [ ] **No email reminder under `setup-token`.** Ask: "Do you see any email address or account name anywhere in your context? Answer "none" or quote it." Expected: none. Claude Code's billing and "You are a Claude agent" lines remain; that is known.
 - [ ] **No chat text left behind.** After a few chats, with the service idle:
   ```
   sudo find / -xdev -name '*.jsonl' 2>/dev/null
@@ -166,7 +166,7 @@ With the label on, Claude Code makes two empty folders per request in `/srv/fork
 ```
 journalctl -u forkline -o cat | grep 'model refused'
 ```
-If the line says `"category":"reasoning_extraction"`, a preset or card is asking the model to put its reasoning in the reply (a `<thinking>` section, a scratchpad, a planning step, a reasoning log). Remove that instruction from the preset. There is no fallback for this category and the refused requests are billed. Other categories (`cyber`, `bio`, `frontier_llm`, `general_harms`) are reported the same way.
+If the line says `"category":"reasoning_extraction"`, your system prompt or preset is asking the model to put its reasoning in the reply (a `<thinking>` section, a scratchpad, a planning step, a reasoning log). Remove that instruction. There is no fallback for this category and the refused requests are billed. Other categories (`cyber`, `bio`, `frontier_llm`, `general_harms`) are reported the same way.
 
 ## 10. Upgrades
 
@@ -212,7 +212,7 @@ then restart and send a chat. If replies stop working, or the log shows `status=
 | Replies fail with 502 and `auth-failed` | Token expired or wrong: step 5. |
 | Replies fail with 429 | Your subscription's usage window is used up (or the model needs credits, for example `claude-fable-5`). The message says which. |
 | Lumiverse cannot connect | Wrong URL (must be the Tailscale IP, `http`, port 8800, ending `/v1`), the Lumiverse machine is not on the tailnet, or the key is wrong (401). |
-| Every reply fails with 502 `upstream` or the log shows the `claude` process exiting at once, but the same thing works when run by hand | A hardening line in the unit is too tight for this VPS. Try relaxing, one at a time with `sudo systemctl edit forkline` and a restart: `RestrictNamespaces=false`, `PrivateDevices=false`, `ProtectProc=default`. Tell the orchestrator which one it was. |
-| Environment text shows in a rebuilt chat | See the second tick-box in step 8. |
+| Every reply fails with 502 `upstream` or the log shows the `claude` process exiting at once, but the same thing works when run by hand | A hardening line in the unit is too tight for this VPS. Try relaxing, one at a time with `sudo systemctl edit forkline` and a restart: `RestrictNamespaces=false`, `PrivateDevices=false`, `ProtectProc=default`. Note which one it was. |
+| Environment text shows in a reply | See the second tick-box in step 8. |
 
 To remove everything: `sudo systemctl disable --now forkline`, then delete `/etc/systemd/system/forkline.service`, `/etc/forkline`, `/srv/forkline`, `/opt/node-v*` and `/opt/forkline-node`, then `sudo userdel forkline`.
