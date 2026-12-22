@@ -72,13 +72,13 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 
 ## What Claude Code adds to the prompt
 
-Claude Code adds its own text to every session. On Claude Code 2.1.346 with a `setup-token` login:
+Claude Code adds its own text to every session. On Claude Code 2.1.354 with a `setup-token` login:
 
 | Text | Where | Status |
 |---|---|---|
 | A billing metadata line | First system block | Stays |
 | `You are a Claude agent, built on Anthropic's Claude Agent SDK.` | Second system block | Stays |
-| Environment details: folder, OS, shell | After the latest user message | Replaced |
+| Environment details: folder, OS, shell, no tools | After the latest user message | Replaced |
 | Model name and knowledge cutoff | After the latest user message | Replaced |
 | Today's date | After the latest user message | Replaced |
 
@@ -266,7 +266,7 @@ npm run regression   # real calls, including one per configured model
 | `fixtures/` | Invented requests and expected output |
 | `deploy/` | Install script, systemd unit, runbook |
 
-Tested with Agent SDK 0.3.346, which bundles Claude Code 2.1.346.
+Tested with Agent SDK 0.3.354, which bundles Claude Code 2.1.354.
 
 ## Prior work
 

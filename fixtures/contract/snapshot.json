@@ -36,7 +36,7 @@
   "constants.PASSTHROUGH_ENV": "[\"PATH\",\"HOME\",\"LANG\",\"TZ\"]",
   "constants.REJECT_EXEMPT": "[\"system-header-added\",\"environment-block-replaced\"]",
   "constants.REPLY_BUDGET_USD": "1e-9",
-  "constants.SDK_VERSION": "\"0.3.346\"",
+  "constants.SDK_VERSION": "\"0.3.354\"",
   "constants.SSE_DONE": "\"data: [DONE]\\n\\n\"",
   "constants.START_FLAGS.ownLabel": "\"--own-label\"",
   "errors.STATUS_BY_CODE.adjustment-rejected": "400",

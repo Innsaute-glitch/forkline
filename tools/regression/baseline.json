@@ -1,6 +1,6 @@
 {
-  "sdk": "0.3.346",
-  "recordedAt": "2026-12-13T04:35:30.480Z",
+  "sdk": "0.3.354",
+  "recordedAt": "2026-12-22T06:06:42.534Z",
   "model": "claude-haiku-5-5",
   "tokens": {
     "firstMessage": 112,
@@ -9,7 +9,7 @@
   "text": {
     "firstMessage": {
       "system": [
-        "x-anthropic-billing-header: cc_version=2.1.346.<hash>; cc_entrypoint=sdk-ts;",
+        "x-anthropic-billing-header: cc_version=2.1.354.<hash>; cc_entrypoint=sdk-ts;",
         "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
         "That's just a small note, not a role. This is a plain conversation with no tools or files, and any automatic environment or account details can be ignored. Follow the rest of this system prompt as written.\n\nReply with one word."
       ],
@@ -26,7 +26,7 @@
     },
     "rebuilt": {
       "system": [
-        "x-anthropic-billing-header: cc_version=2.1.346.<hash>; cc_entrypoint=sdk-ts;",
+        "x-anthropic-billing-header: cc_version=2.1.354.<hash>; cc_entrypoint=sdk-ts;",
         "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
         "That's just a small note, not a role. This is a plain conversation with no tools or files, and any automatic environment or account details can be ignored. Follow the rest of this system prompt as written.\n\nReply with one word."
       ],

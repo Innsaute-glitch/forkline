@@ -150,6 +150,9 @@ export function buildSeedEntries(
         platform: facts.platform,
         shell: facts.shell,
         osVersion: facts.osVersion,
+        // Tools are always off. Without this, Claude Code 2.1.354 sends "You have no tools..." as an
+        // `# Environment update`.
+        hasNoTools: true,
         ...(facts.scratchpadDirectory === null ? {} : { scratchpadDirectory: facts.scratchpadDirectory }),
       },
     },

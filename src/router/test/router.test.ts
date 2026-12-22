@@ -109,7 +109,10 @@ describe('router v0', () => {
       const off = await environment(false, fixture);
       expect(Object.keys(off.snapshot)).toEqual([
         'workingDirectory', 'isWorktree', 'isGitRepo', 'additionalWorkingDirectories', 'platform', 'shell', 'osVersion',
+        'hasNoTools',
       ]);
+      // Claude Code 2.1.354 sends its "You have no tools..." text unless this matches its own value.
+      expect(off.snapshot.hasNoTools).toBe(true);
       const on = await environment(true, fixture);
       expect(on.snapshot.scratchpadDirectory).toBe(scratchpadPath(realpathSync(workDir), on.plan.sessionId));
       expect(on.snapshot.scratchpadDirectory).toMatch(/^\/tmp\/claude-\d+\/-tmp-forkline-el2-[^/]+\/[0-9a-f-]{36}\/scratchpad$/);
