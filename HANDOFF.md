@@ -11,7 +11,7 @@ Last updated 2026-12-22.
 - **Status:** v0 is finished and passed a real phone test through Lumiverse on Sonnet 5.5: edits, swipes, continue, stop mid-reply, reasoning display, cache reads and system prompt changes. That test was on engine 0.3.318 and has not been repeated since.
 - **Own entrypoint label (2026-12-13):** start flag `--own-label`, off by default. Merged into `main` (f35ae3e) after three verifier rounds (last: no concerns): 319 unit tests pass, and regression checks 9, 11, 17 and the new 19 pass (19 makes one live Haiku call without and one with the label: 112 input tokens both ways). See Open items.
 - **Wave tooling (2026-12-13):** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` (local; moved to the 0.3.354 upgrade commit on 2026-12-22). Merged into `main` (988fa65) and pushed; the merged branches are deleted.
-- **Tools research (2026-12-14, nothing built):** the client's own tools can work in one request per reply; Claude Code's built-in tools are not recommended. Waiting on the owner's decisions. See Open items.
+- **Client tools (2026-12-22): built on the local branch `client-tools`, not merged.** Contract version 12. 395 unit tests; `check:scope` shows no change for requests without tools; the regression run passes except check 2, a known Haiku miss (it fails now and then on identical requests). An agent loop over HTTP edited a made-up card on Haiku 5.5 and Sonnet 5.5. Not tried yet: Lumiverse and LumiAgent themselves. An existing config needs `"clientTools": true` added to its models by hand.
 - **Unit tests (2026-12-14):** `npm run check` passes: 349 unit tests in 18 files, typecheck and build. That is the 319 from the own label plus 30 contract-snapshot and seam tests from the wave tooling. Passes again after the 0.3.354 upgrade (2026-12-22).
 - **Live tests at last run (2026-12-22, engine 0.3.354):** 9 live tests passing. Regression: 17 of 19 passed. Check 11 failed only on the billing line's version number (input tokens unchanged: first message 112, rebuilt 124), and its baseline was recorded again. Check 2 (Haiku 5.5 quoting its own greeting) missed once, then passed 8 of 8; the old engine missed 3 of 12, and both engines send that request byte for byte the same, so it is the model. Check 13 served 13 models as requested, Opus 5.6 and Sonnet 5.6 included (the 3 Fable models skipped for credits).
 - **Live tests before that (2026-12-13, engine 0.3.346, before the own label):** 9 live tests passing. Regression: 17 of 18 passed. Check 11 failed only on the billing line's version number (input tokens unchanged: first message 112, rebuilt 124), and its baseline was recorded again. Check 13 served 11 models as requested (the 3 Fable models skipped for credits). On 2026-12-12 (engine 0.3.345) Haiku 4.5 once answered "No." instead of recalling the password in check 13, then recalled it 8 of 8 times, so that was the model.
@@ -31,7 +31,7 @@ These are decisions, not suggestions. Don't change them without asking.
 3. **Send as-is, never silently change.** Forkline forwards what the client sent. Every change is a reported adjustment.
 4. **Cache is the client's job.** Never reshape a request to improve caching.
 5. **Rebuilding from the client's history is the core design.** There is no "flatten history into text" fallback anywhere.
-6. **Single user, text only, tools off.** Never offer this to other people.
+6. **Single user. Text and the client's own tools; Claude Code's own tools stay off** (changed by the owner on 2026-12-22). Never offer this to other people.
 7. **Reasoning is shown** when the model produces it.
 8. **Never set `fallbackModel`.** Use full model ids. The guard accepts the requested id, or that id plus `-YYYYMMDD`, and nothing else.
 9. **Never log** message content, the API key or the token. `debug.captureBodies` is the only exception, and it is off.
@@ -64,10 +64,10 @@ If those files exist, add new findings to `plan-brief.md` as well as here. If th
 
 | Path | Job |
 |---|---|
-| `src/translator/` | Request to `TranslatedRequest`: system split, trailing system move, blank handling, parameters, adjustments. Pure |
+| `src/translator/` | Request to `TranslatedRequest`: system split, trailing system move, blank handling, parameters, tools and tool history (`tools.ts`), adjustments. Pure |
 | `src/transcript/` | `buildEntries` (history to transcript entries) and `buildSeedEntries` (the injected-text replacement). Pure |
 | `src/router/` | Picks case A, D or E, seeds a per-request in-memory store, works out seed facts |
-| `src/runner/` | `run()`, query options, env allow-list, model guard, outcome mapping, rate limits, transcript cleanup |
+| `src/runner/` | `run()`, query options, the server that lists the client's tools (`client-tools.ts`), env allow-list, model guard, outcome mapping, rate limits, transcript cleanup |
 | `src/stream/` | SSE and JSON output, stop scanner. No I/O |
 | `src/http/` | Fastify server, bearer check, limiter, the request flow |
 | `src/constants.ts` | The only place for adjustment names, headers, env var names and the SDK version |
@@ -90,7 +90,7 @@ npm run typecheck
 npm run build
 npm start            # dist/main.js, loads secrets/forkline.env, port 8800
 npm run test:live    # real Haiku calls
-npm run regression   # real calls, one per configured model. About 3 minutes, 36 runs
+npm run regression   # real calls, one per configured model. About 5 minutes, 51 runs
 npm run check        # the free gate: typecheck, unit tests, build; prints failures, then PASS or FAIL
 npm run check:seams  # the cross-module tests, run at each merge
 npm run check:scope -- --label <name>   # where behaviour changed against the tag scope-base; never fails
@@ -99,13 +99,13 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 
 `check` takes a machine-wide lock (`/tmp/forkline-check-<uid>.lock`), so parallel runs queue; with paths after `--` it narrows only the unit tests, and its PASS line says so. Its full output is in `.check-output/last.txt`. `check:scope` runs `tools/check/probe.ts` against the baseline tree (extracted with `git archive`) and the current tree, and compares each layer: the contract constants, `translate`, `route` and the seeded entries, the query options and env, `buildPrompt`, the SSE and JSON output, the HTTP handler with a fake run, and the real Claude Code request captured on 127.0.0.1 with a dummy token. It takes about 30 s (`--no-wire`: 10 s) and writes `tasks/scope/<name>.txt`, whose last line is `UNCHANGED` or `CHANGED n areas`. The baseline tag moves only with the owner's yes. `fixtures/contract/snapshot.json` pins every item in `src/constants.ts` and the error statuses; a change fails `check` unless `tasks/approved-changes/` approves that exact item with its new value. After an approved change, rewrite it with `UPDATE_CONTRACT_SNAPSHOT=1 npx vitest run src/test/contract-snapshot.test.ts`.
 
-`npm run regression -- --only N`, `--skip N`, `--list`, `--record-baseline` and `--wrong N` are available. `--wrong N` proves a check can fail.
+`npm run regression -- --only N`, `--skip N`, `--list`, `--record-baseline` and `--wrong N` are available. `--wrong N` proves a check can fail; add `--only N`, or the whole suite runs.
 
 ## Request flow
 
 1. Check the bearer key, then `translate`. A failure returns its error as JSON.
 2. The limiter takes a slot, or returns `queue-full` (503).
-3. `router.route` returns a plan, with the session seeded: case D for a history with a user or assistant message, case E for a first message (`firstMessage: "seeded"`, the default), case A only for a first message with `firstMessage: "plain"`.
+3. `router.route` returns a plan, with the session seeded: case D for a history with a user or assistant message, case E for a first message (`firstMessage: "seeded"`, the default) or a request that ends on tool results, case A only for a first message with `firstMessage: "plain"`.
 4. Take `plan.lockKey` if it isn't null. It is always null today.
 5. `run()` starts, and HTTP pulls the **first event before sending anything**:
    - `error` with `session-stale`: route again with `forceRebuild` and run once more.
@@ -130,7 +130,7 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 **Outcome mapping** (`src/runner/outcome.ts`) is ordered: the first match wins.
 - Refusals come first, because a real refusal also sets `is_error: true`.
 - `is_error: true` is an error whatever the subtype, and so is a non-`success` subtype, with one exception: the budget ending (below).
-- **The budget ending** (owner's decision, 2026-12-12). With `outputLimit: "stop"` (the default) Forkline sets `maxBudgetUsd` to `REPLY_BUDGET_USD` (1e-9), so every run ends as `error_max_budget_usd` after the first response. That stops Claude Code before it can send an output-limit continuation. Such a result is a normal ending only when Forkline set the budget, a `message_start` arrived, the last main-thread `message_delta` has `end_turn`, `stop_sequence` or `max_tokens`, and there was no assistant error frame or `<synthetic>` text. `max_tokens` finishes as `length`, even with no text (thinking used the limit); otherwise `stop`, or the empty-reply error with no text. Usage then comes from the stream (`message_start` input and cache, `message_delta` output), because the budget result reports 0 output tokens. A successful run that reached the model without ending on the budget logs `reply budget did not stop the run`: Claude Code may not price that model, so its cut replies would be continued again.
+- **The budget ending** (owner's decision, 2026-12-12). With `outputLimit: "stop"` (the default) Forkline sets `maxBudgetUsd` to `REPLY_BUDGET_USD` (1e-9), so every run ends as `error_max_budget_usd` after the first response. That stops Claude Code before it can send an output-limit continuation. Such a result is a normal ending only when Forkline set the budget, a `message_start` arrived, the last main-thread `message_delta` has `end_turn`, `stop_sequence`, `max_tokens` or `tool_use`, and there was no assistant error frame or `<synthetic>` text. `max_tokens` finishes as `length`, even with no text (thinking used the limit); otherwise `stop`, or the empty-reply error with no text. Usage then comes from the stream (`message_start` input and cache, `message_delta` output), because the budget result reports 0 output tokens. A successful run that reached the model without ending on the budget logs `reply budget did not stop the run`: Claude Code may not price that model, so its cut replies would be continued again.
 - `<synthetic>` text is never a reply.
 - A successful result with no text is an error.
 - An assistant error frame followed by a good reply doesn't count.
@@ -138,6 +138,15 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 **Query options:** `maxBudgetUsd: 1e-9` with `outputLimit: "stop"`, `tools: []`, `skills: []`, `settingSources: []`, `mcpServers: {}`, `strictMcpConfig: true`, `verbatimPrompts: true`, `maxTurns: 1`, `permissionMode: 'dontAsk'`, `includePartialMessages: true`, and a custom system prompt with `snapshot: false`. Pass `sessionId` only for case A: the SDK rejects it with `resume` unless `forkSession` is set.
 
 **Case E** (a first message). The router stores `buildEntries(history)` (system entries only), the seeds, then `buildLiveEntry` as the **last** entry, carrying `queueSkipSlashCommands: true` and `queueSkipAttachments: true` (without them `/help` is answered locally and `/init` replaced) and a current timestamp (Claude Code ignores one older than 6 hours). The runner resumes that session with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, set for E only (on a rebuilt chat ending without a reply it would start a turn of its own), and the prompt is an input stream that yields nothing.
+
+**Client tools** (contract version 12, `src/translator/tools.ts`, `src/runner/client-tools.ts`).
+- Active only when the model has `clientTools`, `outputLimit` is `"stop"` and `firstMessage` is `"seeded"`. Otherwise tools are ignored and reported, and tool history is a 400.
+- A hand-written in-process MCP server lists the tools (the SDK's `tool()` changes schemas), and `CLAUDE_AGENT_SDK_MCP_NO_PREFIX=1` keeps names bare. `dontAsk` refuses each call without running it, and the budget ending stops the run after one request. Don't use `allowedTools`, `canUseTool` or hooks.
+- Claude Code silently drops tools it dislikes (a bad root schema drops all of them) and cuts descriptions over 4096. The translator refuses those, and the runner compares the tool list in `init` with what was sent.
+- Claude Code silently repairs mismatched calls and results, so the translator refuses them.
+- A request ending on tool results is case E with `TOOL_RESULTS_NOTE` as the live message. Some text there can't be avoided, and it must be visible: with a zero-width character Haiku called the message blank in 12 of 20 replies, with the note in 0 of 20.
+- Keep the last non-null `stop_reason`: after a cut inside a call a second `message_delta` carries null.
+- The environment seed keeps `hasNoTools: true` even with tools.
 
 **Subprocess environment** is an allow-list: `PATH`, `HOME`, `LANG`, `TZ` and what Forkline sets. Forkline sets the token, the config folder, `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_ATTACHMENTS`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `DISABLE_COMPACT`, the two refusal switches, `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, and the output cap when one is set. The SDK's `env` option replaces the environment rather than merging it. Nothing named `FORKLINE_*` or `ANTHROPIC_*` may reach it.
 
@@ -226,11 +235,8 @@ Don't reopen these without new evidence.
   - *Re-measured on 2.1.345 (2026-12-11): still works.* Local captures match the plan's table: one request, `user` then the fillers, no environment text, no side requests, `/help` as written, Haiku 4.5 folding as before, and the store unchanged after the run. Live on Haiku 5.5: 112, 123 and 109 input tokens (against 455 on case A today), `num_turns` 1.
   - *Plan.* `plan.md` (gitignored) holds the plan for these items, contract version 11. D1 (first-message route) is built. D2/D3 (cut-off replies) are built with the budget ending. D4 and D5 (images) are open. The v0 plan is `tasks/plan-v0.md`.
   - *No way found:* sampling parameters, and resuming inside an assistant reply.
-- **Tools (researched 2026-12-14, not built; rule 6 still says tools off).** Measured offline with a dummy token, plus 13 small live Haiku calls. Details in `plan-brief.md` §22.
-  - *Client tools (the client runs them): works.* Give the request's tools to Claude Code through one hand-written in-process MCP server (schemas pass byte-for-byte; `createSdkMcpServer`'s Zod conversion alters them). Set `CLAUDE_AGENT_SDK_MCP_NO_PREFIX=1` so names stay bare, and keep every current option. `dontAsk` denies the call without running it, and the budget ending stops the run after exactly 1 request (`stop_reason: tool_use`); the call streams out from `content_block_start` and `input_json_delta`. Don't use `canUseTool` or hooks: they never fire on case E. Claude Code sorts tools, reorders schema keys, drops `strict`, and silently drops every tool when a schema lacks a root `type: "object"`, so the translator must validate. Lumiverse on a Custom connection sends tool results back as text (an assistant echo plus system messages), which the translator already accepts.
-  - *Structured tool history* (SillyTavern keeps `tool_calls` and `role: "tool"`): seeded `tool_use`/`tool_result` blocks reach the API unchanged on case D. A request ending on tool results works on the case E layout with the undocumented `CLAUDE_CODE_RESUME_PROMPT` set to a zero-width character (otherwise "Continue from where you left off." is added). Claude Code silently repairs mismatched pairs, so the translator must reject them. Manual-thinking models (Opus 4.5, Haiku 4.5) likely refuse.
-  - *Claude Code's WebSearch:* works on the subscription, but costs hidden side requests (~15k tokens each), needs the budget ending off (continuations return), and adds text and a "Sources:" list. *WebFetch:* fetches model-chosen URLs from the host's IP, private addresses included. Neither is recommended.
-  - Not yet live-tested on Opus, Sonnet or Fable 5.x. Forced `tool_choice` returns 400 on Opus 5.5, Sonnet 5.5 and Fable.
+- **Client tools: what is left.** Try LumiAgent on the phone. Tools stay off for Fable (untested) and for Opus and Sonnet 4.x and Haiku 4.5 (untested; the 4.5 models probably refuse a step after a tool call). `tool_choice` is ignored: Claude Code has no option for it, and forcing a call is a 400 on Opus 5.5, Sonnet 5.5 and Fable. Loading more tools mid-chat changes the tool list, so the cache starts over.
+- **Claude Code's own web tools: not recommended.** WebSearch costs hidden side requests (about 15k tokens each), needs the budget ending off, and adds a "Sources:" list. WebFetch fetches model-chosen URLs from the host's IP, private addresses included.
 - **The idle timer** keeps running while a slow client holds the stream, so a stall over 90 s would report `no output from Claude Code`.
 - **Unused code left in place:** the `retention` config, `lockKey` and the limiter's lock path, the B and C route cases, and `router.record`.
 - **Update the README** after deploying: the deploy note and "only tested with Lumiverse".

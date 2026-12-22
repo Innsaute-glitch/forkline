@@ -20,7 +20,11 @@ export function toWireUsage(usage: TokenUsage): WireUsage {
   };
 }
 
-type Delta = { role: 'assistant'; content: '' } | { content: string } | { reasoning_content: string } | Record<string, never>;
+type ToolCallDelta =
+  | { index: number; id: string; type: 'function'; function: { name: string; arguments: '' } }
+  | { index: number; function: { arguments: string } };
+
+type Delta = { role: 'assistant'; content: '' } | { content: string } | { reasoning_content: string } | { tool_calls: ToolCallDelta[] } | Record<string, never>;
 
 const frame = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`;
 
@@ -46,6 +50,12 @@ export const reasoningFrame = (ctx: StreamContext, text: string): string =>
 
 export const textFrame = (ctx: StreamContext, text: string): string =>
   chunk(ctx, { content: text }, null);
+
+export const toolCallFrame = (ctx: StreamContext, index: number, id: string, name: string): string =>
+  chunk(ctx, { tool_calls: [{ index, id, type: 'function', function: { name, arguments: '' } }] }, null);
+
+export const toolArgumentsFrame = (ctx: StreamContext, index: number, json: string): string =>
+  chunk(ctx, { tool_calls: [{ index, function: { arguments: json } }] }, null);
 
 export const finalFrame = (ctx: StreamContext, finishReason: FinishReason): string =>
   chunk(ctx, {}, finishReason);

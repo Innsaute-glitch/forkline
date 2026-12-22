@@ -1,8 +1,9 @@
 import type { Config } from '../config.js';
 import { ADJUSTMENT, HANDLED_FIELDS, ignoredField } from '../constants.js';
 import { bridgeError } from '../errors.js';
-import type { ChatRequest, EffortLevel, RequestParams } from '../types.js';
+import type { ChatRequest, ClientTool, EffortLevel, RequestParams } from '../types.js';
 import type { Result } from './messages.js';
+import { resolveTools, toolsActive } from './tools.js';
 
 const fail = (message: string): { ok: false; error: ReturnType<typeof bridgeError> } => ({
   ok: false,
@@ -19,6 +20,7 @@ export interface ResolvedParams {
   responseModel: string;
   claudeModel: string;
   params: RequestParams;
+  tools: ClientTool[];
   adjustments: string[];
 }
 
@@ -43,7 +45,15 @@ export function resolveParams(request: ChatRequest, config: Config): Result<Reso
   if (isSet(request.response_format)) return fail('response_format is not supported');
 
   // tools
-  if (isSet(request.tools) || isSet(request.tool_choice)) adjustments.add(ADJUSTMENT.toolsIgnored);
+  let tools: ClientTool[] = [];
+  if (toolsActive(request, config)) {
+    const resolved = resolveTools(request);
+    if (!resolved.ok) return resolved;
+    tools = resolved.value.tools;
+    for (const name of resolved.value.adjustments) adjustments.add(name);
+  } else if (isSet(request.tools) || isSet(request.tool_choice)) {
+    adjustments.add(ADJUSTMENT.toolsIgnored);
+  }
 
   // max_completion_tokens, then max_tokens: the first one set wins
   let maxOutputTokens: number | null = null;
@@ -108,6 +118,7 @@ export function resolveParams(request: ChatRequest, config: Config): Result<Reso
       responseModel,
       claudeModel: model.claudeModel,
       params: { stream: request.stream === true, effort, maxOutputTokens, stop, includeUsage },
+      tools,
       adjustments: [...adjustments],
     },
   };

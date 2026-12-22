@@ -1,7 +1,8 @@
 // Router. Forkline keeps no sessions: every run gets a fresh in-memory store.
 // - D: the history holds a user or assistant message. Rebuilt, then seeded.
 // - E: firstMessage "seeded" and no user or assistant message in history (a first message, maybe
-//   with system entries after it). Seeded, with the live message as the last entry.
+//   with system entries after it), or the request ends on tool results. Seeded, with the live
+//   message as the last entry.
 // - A: firstMessage "plain" and an empty history. Nothing seeded; the fallback.
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
@@ -66,7 +67,7 @@ export function createRouter(config: Config, _log: Logger): Router {
       if (config.firstMessage === 'plain' && translated.history.length === 0) {
         return { case: 'A', sessionId, sessionStore, lockKey: null };
       }
-      const caseE = config.firstMessage === 'seeded' && firstMessage;
+      const caseE = config.firstMessage === 'seeded' && (firstMessage || translated.endsOnToolResults === true);
       const ctx = {
         sessionId,
         model: translated.claudeModel,

@@ -35,6 +35,8 @@ export interface OutcomeFacts {
   /** At least one `message_start` was seen: a real model call happened. */
   sawMessageStart: boolean;
   sawText: boolean;
+  /** At least one tool call streamed. */
+  sawToolCall: boolean;
   assistantErrors: SDKAssistantMessageError[];
   /** Text of `<synthetic>` assistant messages (local, never a reply). */
   syntheticText: string[];
@@ -44,7 +46,7 @@ export interface OutcomeFacts {
   thrownMessage?: string;
   /** Forkline set `maxBudgetUsd` (`outputLimit: "stop"`), so `error_max_budget_usd` is the normal ending. */
   budgetStop: boolean;
-  /** `stop_reason` of the last main-thread `message_delta`, or null if none arrived. */
+  /** The last `stop_reason` the main-thread response gave, or null if none arrived. */
   lastStopReason: string | null;
 }
 
@@ -59,7 +61,7 @@ const THROWN_PREFIX = 'Claude Code returned an error result: ';
 /** The result subtype when the run went over `maxBudgetUsd`. */
 export const BUDGET_SUBTYPE = 'error_max_budget_usd';
 /** Stop reasons of a response that streamed to its end. */
-const COMPLETE_STOP_REASONS = ['end_turn', 'stop_sequence', 'max_tokens'];
+const COMPLETE_STOP_REASONS = ['end_turn', 'stop_sequence', 'max_tokens', 'tool_use'];
 
 /** The iterator rethrows an error result as an Error with this prefix; the text after it is Claude's message. */
 export function stripThrownPrefix(message: string): string {
@@ -103,8 +105,12 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
   ) {
     // Cut at max_tokens: the text so far, as `length`, even when thinking used the whole limit.
     if (facts.lastStopReason === 'max_tokens') return { kind: 'finished', finishReason: 'length' };
+    if (facts.lastStopReason === 'tool_use' && facts.sawToolCall) return { kind: 'finished', finishReason: 'tool_calls' };
     if (!facts.sawText) {
       return { kind: 'error', error: bridgeError('upstream', 'model returned an empty reply') };
+    }
+    if (facts.lastStopReason === 'tool_use') {
+      return { kind: 'error', error: bridgeError('upstream', 'the reply ended on a tool call that never arrived') };
     }
     return { kind: 'finished', finishReason: 'stop' };
   }

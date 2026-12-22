@@ -11,7 +11,7 @@ import { toCompletion, toSse } from '../stream/index.js';
 import { translate } from '../translator/index.js';
 import { ADJUSTMENT_HEADER, SSE_DONE } from '../constants.js';
 import type { ChatRequest, RunEvent, StreamContext, TranslatedRequest } from '../types.js';
-import { TEST_ENV, collect, fixturePath, fromArray, goldenConfig, readFixture } from './helpers.js';
+import { TEST_ENV, collect, fixturePath, fromArray, goldenConfig, readFixture, toolsConfig } from './helpers.js';
 import { readdirSync } from 'node:fs';
 
 const requestNames = readdirSync(fixturePath('requests'))
@@ -127,4 +127,60 @@ describe('HTTP request through the real translator, router and stream, with a fa
       else expect((JSON.parse(res.body) as { choices: { message: { content: string } }[] }).choices[0]!.message.content).toBe(text);
     });
   }
+});
+
+describe('an agent step that ends on tool results, through every layer', () => {
+  it('is seeded as case E, offers the tools, and returns the next call', async () => {
+    const config = toolsConfig();
+    const request: ChatRequest = {
+      model: 'claude-haiku-5-5',
+      stream: true,
+      parallel_tool_calls: true,
+      messages: [
+        { role: 'system', content: 'You manage cards.' },
+        { role: 'user', content: 'Read the card.' },
+        { role: 'assistant', content: null, reasoning_content: 'hm', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'c1', content: 'CARD' },
+      ],
+      tools: [{ type: 'function', function: { name: 'read', description: 'Reads.', parameters: { type: 'object', properties: {} } } }],
+    };
+    const reply: RunEvent[] = [
+      { type: 'started', sessionId: 's', model: 'claude-haiku-5-5' },
+      { type: 'tool-call', index: 0, id: 'c2', name: 'read' },
+      { type: 'tool-arguments', index: 0, json: '{}' },
+      { type: 'finished', sessionId: 's', finishReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } },
+    ];
+    let types: string[] = [];
+    const app = buildServer({
+      config,
+      log,
+      router: createRouter(config, log),
+      run: (input) =>
+        (async function* () {
+          const { plan, translated: t } = input;
+          expect(plan.case).toBe('E');
+          const entries = (await plan.sessionStore.load({ projectKey: '', sessionId: plan.sessionId }))!;
+          types = entries.map((entry) => entry.type);
+          expect(entries.at(-1)).toMatchObject({ message: { role: 'user', content: '[End of tool results]' } });
+          const options = buildQueryOptions(t, plan, config, new AbortController(), {});
+          expect(options.env).toMatchObject({ CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_AGENT_SDK_MCP_NO_PREFIX: '1' });
+          expect(options.mcpServers).toHaveProperty('client');
+          yield* reply;
+        })(),
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: CHAT_PATH,
+      headers: { authorization: `Bearer ${TEST_ENV.FORKLINE_API_KEY}`, 'content-type': 'application/json' },
+      payload: JSON.stringify(request),
+    });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(types).toEqual(['user', 'assistant', 'user', 'attachment', 'attachment', 'user']);
+    expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe(
+      'environment-block-replaced,parallel_tool_calls-ignored,reasoning-replay-ignored,system-header-added,tool-results-note-added,tools-normalized',
+    );
+    expect(res.body).toContain('"finish_reason":"tool_calls"');
+    expect(res.body.endsWith(SSE_DONE)).toBe(true);
+  });
 });

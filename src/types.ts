@@ -29,11 +29,35 @@ export interface ChatRequest {
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-/** One history message. `content` is exactly what the client sent. */
-export interface HistoryItem {
+/** One of the client's tools. The client runs it; nothing here ever does. */
+export interface ClientTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/** A tool call the model made earlier, sent back by the client. */
+export interface ToolCall {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+}
+
+/** One chat message. `content` is exactly what the client sent. */
+export interface ChatItem {
   role: 'user' | 'assistant' | 'system';
   content: MessageContent;
+  /** Assistant messages only. Absent when there are none. */
+  toolCalls?: ToolCall[];
 }
+
+export interface ToolResultItem {
+  role: 'tool';
+  toolCallId: string;
+  content: string;
+}
+
+export type HistoryItem = ChatItem | ToolResultItem;
 
 export interface RequestParams {
   stream: boolean;
@@ -55,7 +79,11 @@ export interface TranslatedRequest {
   systemPrompt: string[];
   /** Everything before the live prompt, in final order (D10 move already applied). */
   history: HistoryItem[];
-  livePrompt: HistoryItem & { role: 'user' };
+  livePrompt: ChatItem & { role: 'user' };
+  /** The client's tools. Absent when there are none or they are ignored. */
+  tools?: ClientTool[];
+  /** The request ended on tool results, so `livePrompt` is Forkline's own note. Absent otherwise. */
+  endsOnToolResults?: true;
   params: RequestParams;
   /** De-duplicated, sorted ascending. */
   adjustments: string[];
@@ -142,7 +170,7 @@ export interface TokenUsage {
   cacheWriteTokens: number;
 }
 
-export type FinishReason = 'stop' | 'length' | 'content_filter';
+export type FinishReason = 'stop' | 'length' | 'content_filter' | 'tool_calls';
 
 /**
  * The first event is always `started` or `error`.
@@ -154,6 +182,10 @@ export type RunEvent =
   | { type: 'started'; sessionId: string; model: string }
   | { type: 'reasoning'; text: string }
   | { type: 'text'; text: string }
+  /** A tool call begins. `index` counts the calls of one reply from 0. */
+  | { type: 'tool-call'; index: number; id: string; name: string }
+  /** A piece of that call's arguments; the pieces join to one JSON object. */
+  | { type: 'tool-arguments'; index: number; json: string }
   | { type: 'finished'; sessionId: string; finishReason: FinishReason; usage: TokenUsage }
   | { type: 'error'; error: BridgeErrorInfo };
 
@@ -205,6 +237,12 @@ export interface WireUsage {
   cache_creation_input_tokens: number;
 }
 
+export interface WireToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
 export interface ChatCompletion {
   id: string;
   object: 'chat.completion';
@@ -213,7 +251,7 @@ export interface ChatCompletion {
   choices: [
     {
       index: 0;
-      message: { role: 'assistant'; content: string; reasoning_content?: string };
+      message: { role: 'assistant'; content: string | null; reasoning_content?: string; tool_calls?: WireToolCall[] };
       finish_reason: FinishReason;
     },
   ];

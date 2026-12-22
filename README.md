@@ -23,7 +23,7 @@ client ──► HTTP server ──► translator ──► router ──► run
 
 1. **Translator.** Splits the request into a system prompt, history and the latest user message, and notes anything it had to change.
 2. **Router.** Rebuilds the history as a Claude Code session transcript, held in memory for that request. Claude treats earlier replies as its own turns. A request with no history starts a new session.
-3. **Runner.** Starts Claude Code with tools, skills, MCP servers and settings files turned off, in an empty folder, with a restricted environment. It checks that the model that answered is the one requested, and maps failures to clear errors.
+3. **Runner.** Starts Claude Code with its own tools, skills, MCP servers and settings files turned off, in an empty folder, with a restricted environment. It checks that the model that answered is the one requested, and maps failures to clear errors.
 4. **Stream mapper.** Turns the output into OpenAI chunks, streams reasoning as `delta.reasoning_content`, and enforces `stop` strings.
 
 Forkline rebuilds every request and stores no chats. Prompt caching works on content, so a rebuild that sends the same bytes gets the same cache hits a stored session would. Measured on a 17k-token synthetic chat with Haiku 5.5:
@@ -43,6 +43,7 @@ Forkline rebuilds every request and stores no chats. Prompt caching works on con
 - Visible reasoning, when the model produces it.
 - `stop` strings, enforced on the visible text.
 - Images in user messages, as base64 `data:` URLs.
+- The client's own tools: calls are returned to the client, and results sent back are passed on. See [Tools](#tools).
 - `reasoning_effort` and `max_tokens` mapping.
 - Mid-conversation system messages, kept as real system messages.
 - A model guard. If Claude Code serves a different model from the one requested, the request fails instead of quietly substituting.
@@ -52,7 +53,7 @@ Forkline rebuilds every request and stores no chats. Prompt caching works on con
 
 ## Nothing changes silently
 
-Forkline forwards what the client sent. Anything it has to change is listed in the `X-Forkline-Adjustments` response header and in the log. Setting `adjustments` to `reject` in the config turns these into a 400 instead, except `system-header-added` and `environment-block-replaced`.
+Forkline forwards what the client sent. Anything it has to change is listed in the `X-Forkline-Adjustments` response header and in the log. Setting `adjustments` to `reject` in the config turns these into a 400 instead, except `system-header-added`, `environment-block-replaced`, `tools-normalized` and `tool-results-note-added`.
 
 | Adjustment | Meaning |
 |---|---|
@@ -60,7 +61,11 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | `environment-block-replaced` | Claude Code's environment, model and date text was replaced (see below) |
 | `model-defaulted` | The requested model is unknown, so the default was used |
 | `<field>-ignored` | A request field has no effect, for example `temperature-ignored` |
-| `tools-ignored` | `tools` or `tool_choice` was ignored. Tool calls are never returned |
+| `tools-ignored` | `tools` or `tool_choice` was ignored: the model has no `clientTools` in the config, or the list was empty |
+| `tools-normalized` | The request has tools. Claude Code sorts them by name and reorders the top-level keys of each schema |
+| `tool-strict-dropped` | A tool had `strict: true`, which Claude Code drops |
+| `tool_choice-ignored` | `tool_choice` was not `auto`. The model still decides for itself |
+| `tool-results-note-added` | The request ended on tool results, so `[End of tool results]` was added after them |
 | `max-tokens-capped` | `max_tokens` was above the model's limit and was lowered |
 | `effort-mapped` | `reasoning_effort` of `minimal` or `none` became `low` |
 | `trailing-system-moved` | System messages after the last user message were moved in the transcript |
@@ -69,6 +74,16 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | `blank-system-dropped` | A whitespace-only system message in the history was removed, for the same reason |
 | `reasoning-replay-ignored` | Reasoning resent on an assistant message was ignored |
 | `continue-nudge-as-user` | A system message after a final assistant message was sent as the user's message, so a client's Continue action works |
+
+## Tools
+
+Forkline passes the client's own tools to the model and returns the calls. The client runs them; Claude Code's own tools (files, shell, web) stay off, and nothing is ever run by Forkline.
+
+- Works on models with `"clientTools": true` in the config. On others, tools are ignored and reported, as before. The example config turns it on for the models it was tested with: Opus 5.6, 5.5 and 5, Sonnet 5.6, 5.5 and 5, and Haiku 5.5. It also needs the default `outputLimit` and `firstMessage`.
+- Each step of an agent is one request. In a test with 66 tools, about 95% of each later step was read from cache.
+- Tool calls and results in the history are passed on as real ones. Every call must be answered by the `tool` messages directly after it.
+- A tool Claude Code would damage or drop is a 400 that names it: a description over 4096 characters, a schema without `"type": "object"` at the root or with `anyOf`, `oneOf` or `allOf` there, or a repeated name.
+- `tool_choice` has no effect.
 
 ## What Claude Code adds to the prompt
 
@@ -155,6 +170,7 @@ Each model can also set these:
 | `maxOutputTokens` | The model's output limit, used to report `max-tokens-capped` |
 | `marketingName`, `knowledgeCutoff` | Must match Claude Code's own values exactly, or that model's name and cutoff line stays in the prompt |
 | `foldsSystemMessages` | Set for models where Claude Code turns system messages into user text |
+| `clientTools` | Set to `true` for models that may use the client's tools. See [Tools](#tools) |
 
 ### Start flag
 
@@ -211,7 +227,7 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 
 **Parameters and models**
 - `temperature`, `top_p`, `seed` and other sampling fields have no effect. Claude Code offers no such controls.
-- `n` above 1, `response_format`, tool calls and assistant prefill are rejected with a 400.
+- `n` above 1, `response_format` and assistant prefill are rejected with a 400. So is tool history on a model without `clientTools`.
 - Claude Code can't resume partway through a reply. A client's Continue action asks the model to carry on instead, so a sentence cut off mid-word may not join perfectly.
 - A reply that reaches `max_tokens` ends there with `finish_reason: length`, after one request, and thinking counts towards the limit. If thinking uses the whole limit, the reply is empty. With `outputLimit: "continue"`, Claude Code instead continues up to three times (each a new request) and the reply then ends in an error.
 - Remote image URLs are never fetched.

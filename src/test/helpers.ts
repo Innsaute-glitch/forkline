@@ -28,3 +28,9 @@ export async function collect<T>(iterable: AsyncIterable<T>): Promise<T[]> {
 export async function* fromArray<T>(items: T[]): AsyncGenerator<T> {
   for (const item of items) yield item;
 }
+
+/** The golden config with client tools on for every model. The frozen file has none. */
+export const toolsConfig = (): Config => {
+  const config = goldenConfig();
+  return { ...config, models: config.models.map((model) => ({ ...model, clientTools: true })) };
+};
