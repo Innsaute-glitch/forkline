@@ -58,7 +58,7 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | Adjustment | Meaning |
 |---|---|
 | `system-header-added` | A short configurable header was added before the client's system text |
-| `environment-block-replaced` | Claude Code's environment, model and date text was replaced (see below) |
+| `environment-block-replaced` | Claude Code's environment, model and date text was left out (see below) |
 | `model-defaulted` | The requested model is unknown, so the default was used |
 | `<field>-ignored` | A request field has no effect, for example `temperature-ignored` |
 | `tools-ignored` | `tools` or `tool_choice` was ignored: the model has no `clientTools` in the config, or the list was empty |
@@ -72,6 +72,9 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | `system-position-changed` | A system message could not keep its exact position or role |
 | `blank-user-dropped` | A blank user message in the history was removed, because the API rejects it |
 | `blank-system-dropped` | A whitespace-only system message in the history was removed, for the same reason |
+| `blank-assistant-dropped` | An assistant message in the history with no text and no tool call was removed. Claude Code would put a made-up reply there |
+| `message-name-ignored` | A message's `name` was ignored: Claude has no such field |
+| `image-detail-ignored` | An image's `detail` was ignored, unless it was `auto` |
 | `reasoning-replay-ignored` | Reasoning resent on an assistant message was ignored |
 | `continue-nudge-as-user` | A system message after a final assistant message was sent as the user's message, so a client's Continue action works |
 
@@ -93,11 +96,11 @@ Claude Code adds its own text to every session. On Claude Code 2.1.354 with a `s
 |---|---|---|
 | A billing metadata line | First system block | Stays |
 | `You are a Claude agent, built on Anthropic's Claude Agent SDK.` | Second system block | Stays |
-| Environment details: folder, OS, shell, no tools | After the latest user message | Replaced |
-| Model name and knowledge cutoff | After the latest user message | Replaced |
-| Today's date | After the latest user message | Replaced |
+| Environment details: folder, OS, shell, no tools | After the latest user message | Left out |
+| Model name and knowledge cutoff | After the latest user message | Left out |
+| Today's date | After the latest user message | Left out |
 
-The environment text lands right after the latest message, where it can distract the model. Forkline adds Claude Code's own `environment`, `model` and `date` entries to the transcript of every request with a zero-width character as their text. A first message is seeded too: Forkline stores it as the transcript's last, unanswered entry, and Claude Code runs it as the turn (`firstMessage: "seeded"`, the default). Claude Code compares the data in those entries, finds nothing to add, and sends the replacement. That saves about 360 tokens per request and leaves your latest message as the last thing the model reads, apart from any system messages your client put there.
+The environment text lands right after the latest message, where it can distract the model. Forkline turns it off with two Claude Code environment variables. That saves about 360 tokens per request and leaves your latest message as the last thing the model reads, apart from any system messages your client put there.
 
 As a result the model doesn't know the date, its working folder, or its exact model name. If your prompt needs the date, have your client supply it.
 
@@ -155,12 +158,12 @@ Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json`
 | `defaultEffort` | Used when the client sends no `reasoning_effort` |
 | `adjustments` | `report` or `reject` |
 | `outputLimit` | `stop` (default) or `continue`. `stop` ends a reply that reaches `max_tokens` after one request. It works by setting a near-zero `maxBudgetUsd`, which makes Claude Code stop after each response. `continue` is a fallback in case an engine update breaks that |
-| `firstMessage` | `seeded` (default) or `plain`. `plain` sends a chat's first message the old way: it keeps Claude Code's environment text. It's a fallback in case an engine update breaks the seeded route |
+| `firstMessage` | `seeded` (default) or `plain`. How the latest message of any chat reaches Claude Code: stored with the rest of the chat, or sent as a prompt. `plain` is a fallback in case an engine update breaks the default, and turns client tools off |
 | `concurrency` | Limits on running and queued requests |
 | `timeouts` | Idle and overall time limits |
 | `limits` | Request body size |
 | `paths` | The Claude Code working folder and config folder |
-| `retention` | Unused, left over from the dropped session store |
+| `retention` | Unused. Accepted so that older config files still load |
 | `debug.captureBodies` | Logs request bodies, including chat text. Leave it off |
 
 Each model can also set these:
@@ -168,7 +171,7 @@ Each model can also set these:
 | Field | Purpose |
 |---|---|
 | `maxOutputTokens` | The model's output limit, used to report `max-tokens-capped` |
-| `marketingName`, `knowledgeCutoff` | Must match Claude Code's own values exactly, or that model's name and cutoff line stays in the prompt |
+| `marketingName`, `knowledgeCutoff` | Unused. Accepted so that older config files still load |
 | `foldsSystemMessages` | Set for models where Claude Code turns system messages into user text |
 | `clientTools` | Set to `true` for models that may use the client's tools. See [Tools](#tools) |
 
@@ -184,11 +187,7 @@ Why it exists: public tests ([anthropics/claude-code#97074](https://github.com/a
 
 What it changes:
 - The label, in the request's user-agent, billing line and metadata. Nothing else in the request changes.
-- Under any non-SDK label, Claude Code adds a paragraph about a scratchpad folder to its environment text. Forkline seeds that folder's path so the paragraph is not sent.
-- With `firstMessage: "plain"`, nothing can hold that paragraph back on a chat's first message, so those requests keep `sdk-ts`.
-- Claude Code also makes an empty scratchpad folder for each session under `/tmp/claude-<uid>/`. Forkline removes them: at startup, after each run, and any older than an hour.
-
-With the flag, Forkline won't start if it can't seed that path: on a system without user ids, or when the work folder's full path is over 200 characters.
+- Claude Code makes empty folders for each request in Forkline's temp folder. They are removed when Forkline starts or stops.
 
 Forkline also refuses to start on any argument it doesn't know, so a mistyped flag can't leave the label off without you noticing.
 
@@ -210,9 +209,8 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 
 **Undocumented behaviour**
 - Rebuilding sessions relies on the SDK's `sessionStore` option, which is marked alpha, and on a transcript format that isn't documented.
-- Replacing the environment text relies on Claude Code internals. If that stops working, the text comes back and costs about 360 tokens per request. Chats keep working.
-- The replacement only applies when Forkline's values match Claude Code's exactly. A mismatch has the same safe result.
-- With `--own-label`, holding back the scratchpad paragraph relies on Forkline computing the same folder path as Claude Code. If that rule changes, the paragraph comes back (about 200 tokens per request). Regression check 19 catches it.
+- The two variables that turn off the environment text aren't documented. If an update drops them, the text comes back and costs about 360 tokens per request. Chats keep working, and the regression suite catches it.
+- With the default `firstMessage`, Claude Code reads a few texts as its own markers. A latest message that is only `[Request interrupted by user]`, `[Request interrupted by user for tool use]` or a `<bash-input>` block fails with a 502, and `<bash-stdout>` gets a line added.
 
 **Model behaviour**
 - Fable 5.2, Fable 5.1, Fable 5, Opus 5.5, Opus 5, Sonnet 5.5 and Haiku 5.5 have safety classifiers that can decline harmless requests. The client sees `finish_reason: content_filter` and no reply. The log has a `model refused` line with the category.
@@ -222,8 +220,8 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 **Message layout**
 - In the request, a system message can only sit right after a user message. One placed directly before a user message lands just after it, and `system-position-changed` reports this.
 - On Opus 4.7 and earlier, Sonnet 4.6 and 4.5, and Haiku 4.5, Claude Code turns system messages into user text in front of the latest message.
-- A system message with no user message before it in the history (rare: after a dropped blank user message, or on any first message with `firstMessage: "plain"`) is sent as user text, and Claude Code adds an assistant turn saying `No response requested.`. With the default `seeded`, system messages after a first message land right after it, where the client put them.
-- With `firstMessage: "plain"`, the first message of a chat keeps the environment text.
+- A system message with no user message before it in the history (rare: after a dropped blank user message) is sent as user text. With `firstMessage: "plain"` that happens on a first message too, and Claude Code adds an assistant turn saying `No response requested.` there and between two user messages.
+- User messages next to each other reach the model as one, with a blank line between them.
 
 **Parameters and models**
 - `temperature`, `top_p`, `seed` and other sampling fields have no effect. Claude Code offers no such controls.
@@ -268,13 +266,13 @@ npm run test:live    # real calls on Haiku
 npm run regression   # real calls, including one per configured model
 ```
 
-`test:live` and `regression` use your subscription. Run the regression suite before changing the SDK version in `package.json`. It checks the behaviour this project depends on, including that the injected text is still replaced.
+`test:live` and `regression` use your subscription. Run the regression suite before changing the SDK version in `package.json`. It checks the behaviour this project depends on, including that Claude Code's own text stays out and that no chat text is left on disk.
 
 | Path | Contents |
 |---|---|
 | `src/translator/` | OpenAI request to internal form |
 | `src/transcript/` | Session transcript entries |
-| `src/router/` | Chooses how a request starts, and seeds the session |
+| `src/router/` | Stores the chat for one request and chooses how it starts |
 | `src/runner/` | Runs Claude Code, guards and error mapping |
 | `src/stream/` | SSE and JSON output, stop strings |
 | `src/http/` | Server, auth, queue |
