@@ -1,6 +1,7 @@
-import { ADJUSTMENT } from '../constants.js';
+import { ADJUSTMENT, TOOL_RESULTS_NOTE } from '../constants.js';
 import { bridgeError } from '../errors.js';
-import type { BridgeErrorInfo, HistoryItem, MessageContent, OpenAIContentPart } from '../types.js';
+import type { BridgeErrorInfo, ChatItem, HistoryItem, MessageContent, OpenAIContentPart, ToolCall } from '../types.js';
+import { normalizeToolCalls, pairingProblem } from './tools.js';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: BridgeErrorInfo };
 
@@ -15,12 +16,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 interface NormalizedMessage {
-  role: 'user' | 'assistant' | 'system';
+  role: 'user' | 'assistant' | 'system' | 'tool';
   content: MessageContent;
   /** User messages only: no non-whitespace text and no image. */
   blank: boolean;
   /** Assistant messages only: carries reasoning_content or reasoning_details. */
   hasReasoning: boolean;
+  /** Assistant messages only, when there are any. */
+  toolCalls?: ToolCall[];
+  /** Tool messages only: the call this answers. */
+  toolCallId?: string;
 }
 
 /** Text of a system or assistant message. Image parts are not allowed there. */
@@ -83,17 +88,30 @@ function normalizeUserContent(
   };
 }
 
-function normalizeMessage(raw: unknown, index: number): Result<NormalizedMessage> {
+function normalizeMessage(raw: unknown, index: number, tools: boolean): Result<NormalizedMessage> {
   if (!isRecord(raw)) return fail(`messages[${index}] must be an object`);
   const role = raw.role;
+  if (tools && role === 'tool') {
+    if (typeof raw.tool_call_id !== 'string') return fail(`messages[${index}] is a tool result with no tool_call_id`);
+    const text = normalizeTextContent(raw.content, role, index);
+    if (!text.ok) return text;
+    return { ok: true, value: { role, content: text.value, blank: false, hasReasoning: false, toolCallId: raw.tool_call_id } };
+  }
   if (role !== 'system' && role !== 'user' && role !== 'assistant') {
     return fail(
       `messages[${index}] has unsupported role ${typeof role === 'string' ? `"${role}"` : '(not a string)'}; only system, user and assistant are accepted`,
     );
   }
   const toolCalls = raw.tool_calls;
+  let calls: ToolCall[] | undefined;
   if (toolCalls !== undefined && toolCalls !== null && !(Array.isArray(toolCalls) && toolCalls.length === 0)) {
-    return fail(`messages[${index}] has tool_calls; tools are not supported`);
+    if (!tools) return fail(`messages[${index}] has tool_calls; tools are not supported`);
+    if (role !== 'assistant' || !Array.isArray(toolCalls)) {
+      return fail(`messages[${index}] has tool_calls; only an array on an assistant message is accepted`);
+    }
+    const normalized = normalizeToolCalls(toolCalls, index);
+    if (!normalized.ok) return normalized;
+    calls = normalized.value;
   }
   if (role === 'user') {
     const user = normalizeUserContent(raw.content, index);
@@ -106,7 +124,7 @@ function normalizeMessage(raw: unknown, index: number): Result<NormalizedMessage
     role === 'assistant' &&
     ((raw.reasoning_content !== undefined && raw.reasoning_content !== null) ||
       (raw.reasoning_details !== undefined && raw.reasoning_details !== null));
-  return { ok: true, value: { role, content: text.value, blank: false, hasReasoning } };
+  return { ok: true, value: { role, content: text.value, blank: false, hasReasoning, ...(calls ? { toolCalls: calls } : {}) } };
 }
 
 /** A history system entry of spaces only makes the API return 400. An empty one is fine. */
@@ -120,23 +138,28 @@ export interface SplitMessages {
   /** Leading system texts, in order (the header is added by the caller). */
   systemTexts: string[];
   history: HistoryItem[];
-  livePrompt: HistoryItem & { role: 'user' };
+  livePrompt: ChatItem & { role: 'user' };
+  /** The last message that is not a system one is a tool result. */
+  endsOnToolResults: boolean;
   adjustments: string[];
 }
 
 /**
  * Validates and splits `messages` into system prompt, history and live prompt. `firstMessage` is
- * the config value: with "seeded", a history holding no user or assistant item is case E.
+ * the config value: with "seeded", a history holding no user or assistant item is case E. `tools`
+ * allows tool calls and results in the history.
  */
-export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain'): Result<SplitMessages> {
+export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', tools = false): Result<SplitMessages> {
   if (!Array.isArray(raw) || raw.length === 0) return fail('messages must be a non-empty array');
 
   const messages: NormalizedMessage[] = [];
   for (let i = 0; i < raw.length; i++) {
-    const normalized = normalizeMessage(raw[i], i);
+    const normalized = normalizeMessage(raw[i], i, tools);
     if (!normalized.ok) return normalized;
     messages.push(normalized.value);
   }
+  const unpaired = pairingProblem(messages);
+  if (unpaired) return fail(unpaired);
 
   let firstNonSystem = 0;
   while (firstNonSystem < messages.length && messages[firstNonSystem]!.role === 'system') {
@@ -153,8 +176,11 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain'): R
     lastNonSystem < lastIndex &&
     messages[lastNonSystem]!.role === 'assistant';
 
-  let liveIndex = continuing ? lastIndex : -1;
-  for (let i = lastIndex; !continuing && i >= firstNonSystem; i--) {
+  // Ending on tool results: all of it is history, and the live message is Forkline's note.
+  const endsOnToolResults = messages[lastNonSystem]?.role === 'tool';
+
+  let liveIndex = continuing ? lastIndex : endsOnToolResults ? messages.length : -1;
+  for (let i = lastIndex; liveIndex === -1 && i >= firstNonSystem; i--) {
     if (messages[i]!.role === 'user') {
       liveIndex = i;
       break;
@@ -167,7 +193,7 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain'): R
   if (trailing.some((message) => message.role !== 'system')) {
     return fail('only system messages may come after the last user message (assistant prefill is not supported)');
   }
-  const live = messages[liveIndex]!;
+  const live: NormalizedMessage = messages[liveIndex] ?? { role: 'user', content: TOOL_RESULTS_NOTE, blank: false, hasReasoning: false };
   if (live.blank) return fail('the last user message is blank');
   if (continuing && (live.content as string).trim().length === 0) {
     return fail('the system message after the last assistant message is blank');
@@ -175,6 +201,7 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain'): R
 
   const adjustments = new Set<string>();
   if (continuing) adjustments.add(ADJUSTMENT.continueNudgeAsUser);
+  if (endsOnToolResults) adjustments.add(ADJUSTMENT.toolResultsNoteAdded);
   const history: HistoryItem[] = [];
   for (const message of messages.slice(firstNonSystem, liveIndex)) {
     if (message.role === 'user' && message.blank) {
@@ -186,12 +213,18 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain'): R
       continue;
     }
     if (message.hasReasoning) adjustments.add(ADJUSTMENT.reasoningReplayIgnored);
-    history.push({ role: message.role, content: message.content });
+    if (message.role === 'tool') {
+      history.push({ role: 'tool', toolCallId: message.toolCallId!, content: message.content as string });
+    } else {
+      history.push({ role: message.role, content: message.content, ...(message.toolCalls ? { toolCalls: message.toolCalls } : {}) });
+    }
   }
   // In the request a system message can only follow a user message. One directly before a user
-  // message lands after it. Trailing ones are excluded: they land where the client put them.
+  // message lands after it. Trailing ones are excluded: they land where the client put them, and so
+  // do those after closing tool results.
+  const afterHistory = endsOnToolResults ? 'tool' : 'user';
   const shifted = history.some(
-    (item, index) => item.role === 'system' && (history[index + 1]?.role ?? 'user') === 'user',
+    (item, index) => item.role === 'system' && (history[index + 1]?.role ?? afterHistory) === 'user',
   );
   if (shifted) adjustments.add(ADJUSTMENT.systemPositionChanged);
   if (trailing.length > 0) {
@@ -214,6 +247,7 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain'): R
       systemTexts: messages.slice(0, firstNonSystem).map((message) => message.content as string),
       history,
       livePrompt: { role: 'user', content: live.content },
+      endsOnToolResults,
       adjustments: [...adjustments],
     },
   };

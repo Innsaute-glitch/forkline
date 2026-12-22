@@ -39,6 +39,11 @@ const fileSchema = z
           /** Claude Code folds system entries into the user message for this model. */
           foldsSystemMessages: z.boolean().optional(),
           knowledgeCutoff: z.string().min(1).optional(),
+          /**
+           * Pass the client's own tools to this model. Set only for models tested with tools;
+           * elsewhere tools are ignored and reported.
+           */
+          clientTools: z.boolean().optional(),
         }),
       )
       .min(1),

@@ -9,35 +9,40 @@
       "claudeModel": "claude-opus-5-6",
       "marketingName": "Opus 5.6",
       "knowledgeCutoff": "October 2026",
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 128000,
+      "clientTools": true
     },
     {
       "id": "claude-opus-5-5",
       "claudeModel": "claude-opus-5-5",
       "marketingName": "Opus 5.5",
       "knowledgeCutoff": "June 2026",
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 128000,
+      "clientTools": true
     },
     {
       "id": "claude-sonnet-5-6",
       "claudeModel": "claude-sonnet-5-6",
       "marketingName": "Sonnet 5.6",
       "knowledgeCutoff": "October 2026",
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 128000,
+      "clientTools": true
     },
     {
       "id": "claude-sonnet-5-5",
       "claudeModel": "claude-sonnet-5-5",
       "marketingName": "Sonnet 5.5",
       "knowledgeCutoff": "June 2026",
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 128000,
+      "clientTools": true
     },
     {
       "id": "claude-haiku-5-5",
       "claudeModel": "claude-haiku-5-5",
       "marketingName": "Haiku 5.5",
       "knowledgeCutoff": "June 2026",
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 128000,
+      "clientTools": true
     },
     {
       "id": "claude-fable-5-2",
@@ -65,14 +70,16 @@
       "claudeModel": "claude-opus-5",
       "marketingName": "Opus 5",
       "knowledgeCutoff": "May 2026",
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 128000,
+      "clientTools": true
     },
     {
       "id": "claude-sonnet-5",
       "claudeModel": "claude-sonnet-5",
       "marketingName": "Sonnet 5",
       "knowledgeCutoff": "January 2026",
-      "maxOutputTokens": 128000
+      "maxOutputTokens": 128000,
+      "clientTools": true
     },
     {
       "id": "claude-opus-4-8",

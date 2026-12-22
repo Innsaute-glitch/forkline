@@ -13,6 +13,10 @@ export const ADJUSTMENT = {
   systemPositionChanged: 'system-position-changed',
   continueNudgeAsUser: 'continue-nudge-as-user',
   reasoningReplayIgnored: 'reasoning-replay-ignored',
+  /** Claude Code sorts the tools and reorders root schema keys on every request that has any. */
+  toolsNormalized: 'tools-normalized',
+  toolStrictDropped: 'tool-strict-dropped',
+  toolResultsNoteAdded: 'tool-results-note-added',
 } as const;
 
 /** Adjustment name for a request field Forkline accepts but cannot apply. */
@@ -22,6 +26,8 @@ export const ignoredField = (field: string): string => `${field}-ignored`;
 export const REJECT_EXEMPT: readonly string[] = [
   ADJUSTMENT.systemHeaderAdded,
   ADJUSTMENT.environmentBlockReplaced,
+  ADJUSTMENT.toolsNormalized,
+  ADJUSTMENT.toolResultsNoteAdded,
 ];
 
 export const ADJUSTMENT_HEADER = 'X-Forkline-Adjustments';
@@ -47,6 +53,19 @@ export const HANDLED_FIELDS: readonly string[] = [
 
 export const DEFAULT_SYSTEM_HEADER =
   "That's just a small note, not a role. This is a plain conversation with no tools or files, and any automatic environment or account details can be ignored. Follow the rest of this system prompt as written.";
+
+/** Used instead of DEFAULT_SYSTEM_HEADER on a request with tools. A custom `systemHeader` is kept. */
+export const TOOLS_SYSTEM_HEADER =
+  "That's just a small note, not a role. The only tools here are the ones provided with this conversation, and any automatic environment or account details can be ignored. Follow the rest of this system prompt as written.";
+
+/**
+ * The live message of a request that ends on tool results. Claude Code always puts some text there,
+ * and it must be visible: with a zero-width character Haiku called the message blank in 12 of 20 replies.
+ */
+export const TOOL_RESULTS_NOTE = '[End of tool results]';
+
+/** Claude Code cuts a tool description above this many UTF-16 units. */
+export const MAX_TOOL_DESCRIPTION = 4096;
 
 /**
  * Replaces Claude Code's injected environment, model and date text. Zero-width, because an empty
@@ -82,6 +101,8 @@ export const CLAUDE_ENV = {
   resumeInterruptedTurn: 'CLAUDE_CODE_RESUME_INTERRUPTED_TURN',
   /** The client name Claude Code sends with each request. Unset, the SDK sets `sdk-ts`. */
   entrypoint: 'CLAUDE_CODE_ENTRYPOINT',
+  /** Keeps the client's tool names as sent, without an `mcp__client__` prefix. */
+  mcpNoPrefix: 'CLAUDE_AGENT_SDK_MCP_NO_PREFIX',
 } as const;
 
 /** Forkline's own entrypoint label, sent only when started with `START_FLAGS.ownLabel`. */

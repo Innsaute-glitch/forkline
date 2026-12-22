@@ -10,6 +10,7 @@ import type {
   StreamContext,
   StreamResult,
   TokenUsage,
+  WireToolCall,
 } from '../types.js';
 import { StopScanner } from './stop-scanner.js';
 import {
@@ -18,6 +19,8 @@ import {
   headFrame,
   reasoningFrame,
   textFrame,
+  toolArgumentsFrame,
+  toolCallFrame,
   toWireUsage,
   usageFrame,
 } from './wire.js';
@@ -37,12 +40,17 @@ type Piece =
   | { type: 'head' }
   | { type: 'reasoning'; text: string }
   | { type: 'text'; text: string }
+  | { type: 'tool-call'; index: number; id: string; name: string }
+  | { type: 'tool-arguments'; index: number; json: string }
   | { type: 'end'; outcome: Outcome };
 
 interface Accumulated {
   replyText: string;
   reasoningText: string;
+  toolCalls: WireToolCall[];
 }
+
+const emptyReply = (): Accumulated => ({ replyText: '', reasoningText: '', toolCalls: [] });
 
 /**
  * Walks the events once. Applies the stop scanner to `text`, calls
@@ -54,7 +62,7 @@ async function* pump(
   ctx: StreamContext,
   acc: Accumulated,
 ): AsyncGenerator<Piece> {
-  const scanner = new StopScanner(ctx.stop);
+  let scanner = new StopScanner(ctx.stop);
   const iterator = events[Symbol.asyncIterator]();
   let closing: Promise<void> | null = null;
   const closeUpstream = (): Promise<void> =>
@@ -145,8 +153,17 @@ async function* pump(
             yield { type: 'reasoning', text: event.text };
           }
           break;
-        case 'text': {
-          const scanned = scanner.push(event.text);
+        case 'tool-arguments': {
+          const call = acc.toolCalls[event.index];
+          if (call) call.function.arguments += event.json;
+          yield event;
+          break;
+        }
+        case 'text':
+        case 'tool-call': {
+          // A call ends the text before it, so text held back for a stop string is settled first.
+          // Stop strings are never looked for inside a call.
+          const scanned = event.type === 'text' ? scanner.push(event.text) : scanner.flush();
           yield* release(scanned.emit);
           if (scanned.matched) {
             notifyStop();
@@ -160,6 +177,12 @@ async function* pump(
             settle(outcome);
             yield { type: 'end', outcome };
             return;
+          }
+          if (event.type === 'tool-call') {
+            scanner = new StopScanner(ctx.stop);
+            yield* ensureHead();
+            acc.toolCalls[event.index] = { id: event.id, type: 'function', function: { name: event.name, arguments: '' } };
+            yield event;
           }
           break;
         }
@@ -209,7 +232,7 @@ export async function* toSse(
   events: AsyncIterable<RunEvent>,
   ctx: StreamContext,
 ): AsyncGenerator<string> {
-  const acc: Accumulated = { replyText: '', reasoningText: '' };
+  const acc = emptyReply();
   for await (const piece of pump(events, ctx, acc)) {
     switch (piece.type) {
       case 'head':
@@ -220,6 +243,12 @@ export async function* toSse(
         break;
       case 'text':
         yield textFrame(ctx, piece.text);
+        break;
+      case 'tool-call':
+        yield toolCallFrame(ctx, piece.index, piece.id, piece.name);
+        break;
+      case 'tool-arguments':
+        yield toolArgumentsFrame(ctx, piece.index, piece.json);
         break;
       case 'end': {
         const { outcome } = piece;
@@ -244,7 +273,7 @@ export async function toCompletion(
   events: AsyncIterable<RunEvent>,
   ctx: StreamContext,
 ): Promise<CompletionResult> {
-  const acc: Accumulated = { replyText: '', reasoningText: '' };
+  const acc = emptyReply();
   let outcome: Outcome = { kind: 'aborted' };
   for await (const piece of pump(events, ctx, acc)) {
     if (piece.type === 'end') outcome = piece.outcome;
@@ -255,9 +284,10 @@ export async function toCompletion(
   }
   const message: ChatCompletion['choices'][0]['message'] = {
     role: 'assistant',
-    content: acc.replyText,
+    content: acc.toolCalls.length > 0 && acc.replyText === '' ? null : acc.replyText,
   };
   if (acc.reasoningText.length > 0) message.reasoning_content = acc.reasoningText;
+  if (acc.toolCalls.length > 0) message.tool_calls = acc.toolCalls;
   const body: ChatCompletion = {
     id: ctx.id,
     object: 'chat.completion',

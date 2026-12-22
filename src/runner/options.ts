@@ -4,6 +4,7 @@ import type { Config } from '../config.js';
 import { toContent } from '../transcript/index.js';
 import { CLAUDE_ENV, OWN_ENTRYPOINT_LABEL, REPLY_BUDGET_USD } from '../constants.js';
 import type { RoutePlan, TranslatedRequest } from '../types.js';
+import { CLIENT_SERVER, clientToolServer } from './client-tools.js';
 import { buildSubprocessEnv } from './env.js';
 
 /**
@@ -24,7 +25,9 @@ export function buildQueryOptions(
     tools: [],
     skills: [],
     settingSources: [],
-    mcpServers: {},
+    // The client's tools. `dontAsk` refuses every call without running it, and the reply budget then
+    // ends the run, so the call goes back to the client after one request.
+    mcpServers: translated.tools?.length ? { [CLIENT_SERVER]: clientToolServer(translated.tools) } : {},
     strictMcpConfig: true,
     // Live text reaches the model as written: no slash-command dispatch, no @path expansion.
     verbatimPrompts: true,

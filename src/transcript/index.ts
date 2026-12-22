@@ -1,7 +1,7 @@
 // Transcript entries for rebuilt history (case D).
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { INJECTED_TEXT_FILLER } from '../constants.js';
-import type { HistoryItem, MessageContent } from '../types.js';
+import type { ChatItem, HistoryItem, MessageContent } from '../types.js';
 
 export interface EntryContext {
   sessionId: string;
@@ -46,13 +46,29 @@ function systemText(content: MessageContent): string {
 export function buildEntries(history: HistoryItem[], ctx: EntryContext): SessionStoreEntry[] {
   const entries: SessionStoreEntry[] = [];
   let parentUuid: string | null = null;
+  /** Blocks of the open tool-result entry: results of one reply share one user message. */
+  let results: Record<string, unknown>[] | null = null;
   for (const item of history) {
+    if (item.role === 'tool') {
+      const block = { type: 'tool_result', tool_use_id: item.toolCallId, content: item.content };
+      if (results) {
+        results.push(block);
+        continue;
+      }
+      results = [block];
+    } else {
+      results = null;
+    }
     const uuid = ctx.newUuid();
     const timestamp = ctx.now();
     const base = { parentUuid, uuid, timestamp, sessionId: ctx.sessionId };
-    if (item.role === 'user') {
+    if (item.role === 'tool') {
+      entries.push({ ...base, type: 'user', message: { role: 'user', content: results } });
+    } else if (item.role === 'user') {
       entries.push({ ...base, type: 'user', message: { role: 'user', content: toContent(item.content) } });
     } else if (item.role === 'assistant') {
+      const text = { type: 'text', text: assistantText(item.content) };
+      const calls = (item.toolCalls ?? []).map((call) => ({ type: 'tool_use', ...call }));
       entries.push({
         ...base,
         type: 'assistant',
@@ -61,8 +77,9 @@ export function buildEntries(history: HistoryItem[], ctx: EntryContext): Session
           type: 'message',
           role: 'assistant',
           model: ctx.model,
-          content: [{ type: 'text', text: assistantText(item.content) }],
-          stop_reason: 'end_turn',
+          // The API refuses a blank text block, and a reply that only calls tools has none.
+          content: calls.length > 0 && text.text.trim() === '' ? calls : [text, ...calls],
+          stop_reason: calls.length > 0 ? 'tool_use' : 'end_turn',
           stop_sequence: null,
           usage: { input_tokens: 0, output_tokens: 0 },
         },
@@ -150,8 +167,8 @@ export function buildSeedEntries(
         platform: facts.platform,
         shell: facts.shell,
         osVersion: facts.osVersion,
-        // Tools are always off. Without this, Claude Code 2.1.354 sends "You have no tools..." as an
-        // `# Environment update`.
+        // Claude Code's own tools are always off, and it reports this even with client tools. Without
+        // it, Claude Code 2.1.354 sends "You have no tools..." as an `# Environment update`.
         hasNoTools: true,
         ...(facts.scratchpadDirectory === null ? {} : { scratchpadDirectory: facts.scratchpadDirectory }),
       },
@@ -188,7 +205,7 @@ export function buildSeedEntries(
  */
 export function buildLiveEntry(
   parentUuid: string | null,
-  livePrompt: HistoryItem & { role: 'user' },
+  livePrompt: ChatItem & { role: 'user' },
   ctx: EntryContext,
 ): SessionStoreEntry {
   return {

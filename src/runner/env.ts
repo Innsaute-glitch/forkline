@@ -24,6 +24,7 @@ export function buildSubprocessEnv(
   env[CLAUDE_ENV.disableRefusalFallback] = '1';
   env[CLAUDE_ENV.disableRefusalRetry] = '1';
   env[CLAUDE_ENV.disableTerminalTitle] = '1';
+  if (translated.tools?.length) env[CLAUDE_ENV.mcpNoPrefix] = '1';
   if (translated.params.maxOutputTokens !== null) {
     env[CLAUDE_ENV.maxOutputTokens] = String(translated.params.maxOutputTokens);
   }

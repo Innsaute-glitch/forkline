@@ -3,7 +3,7 @@ import { query as sdkQuery, type Options, type Query, type SDKMessage, type SDKU
 import type { Config } from '../config.js';
 import { bridgeError } from '../errors.js';
 import { createLogger, type Logger } from '../logger.js';
-import type { RoutePlan, RunEvent, TokenUsage, TranslatedRequest } from '../types.js';
+import type { BridgeErrorInfo, RoutePlan, RunEvent, TokenUsage, TranslatedRequest } from '../types.js';
 import { servedModelMatches } from './guard.js';
 import { realpathSync } from 'node:fs';
 import { claudeTempProjectDir } from '../transcript/index.js';
@@ -62,6 +62,22 @@ function resultFacts(m: Extract<SDKMessage, { type: 'result' }>): ResultFacts {
   };
 }
 
+/**
+ * Claude Code silently drops tools it does not accept. Its `init` message lists what is left, before
+ * the model is called. Null when that is exactly the tools the client sent.
+ */
+function toolsProblem(translated: TranslatedRequest, listed: readonly string[]): BridgeErrorInfo | null {
+  if (!translated.tools?.length) return null;
+  const sent = translated.tools.map((tool) => tool.name);
+  const missing = sent.filter((name) => !listed.includes(name));
+  if (missing.length > 0) {
+    return bridgeError('upstream-invalid-request', `Claude Code did not accept these tools: ${missing.join(', ')}`);
+  }
+  const extra = listed.filter((name) => !sent.includes(name));
+  if (extra.length > 0) return bridgeError('upstream', `Claude Code added tools of its own: ${extra.join(', ')}`);
+  return null;
+}
+
 /** An aborted subprocess takes a few seconds to exit and can still write, so look again after that. */
 const LATE_WRITE_MS = 10_000;
 
@@ -80,7 +96,7 @@ function removeTranscript(configDir: string, sessionId: string): void {
 /**
  * Age past which an empty scratchpad folder is swept after a run. The deadline only covers the wait
  * for the first reply, so a long reply can outlive it; none streams for an hour. Removing one early
- * would do no harm anyway: tools are off, so Claude Code never uses it.
+ * would do no harm anyway: Claude Code's own tools are off, so it never uses it.
  */
 const SCRATCHPAD_SWEEP_AGE_MS = 60 * 60 * 1000;
 
@@ -123,6 +139,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     stopReasonRefusal: false,
     sawMessageStart: false,
     sawText: false,
+    sawToolCall: false,
     assistantErrors: [],
     syntheticText: [],
     budgetStop: config.outputLimit === 'stop',
@@ -132,7 +149,10 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
   let streamUsage: TokenUsage | null = null;
   let started = false;
   let refusalCategory: string | null = null;
-  let guardError: string | null = null;
+  let guardError: BridgeErrorInfo | null = null;
+  let toolCalls = 0;
+  /** The tool call block being streamed. */
+  let openCall: { block: number; index: number; empty: boolean } | null = null;
   let query: Query | undefined;
 
   try {
@@ -148,9 +168,11 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
       if (m.type === 'system') {
         if (m.subtype === 'init') {
           if (!servedModelMatches(translated.claudeModel, m.model)) {
-            guardError = `requested ${translated.claudeModel} but Claude Code reported ${m.model}`;
+            guardError = bridgeError('model-mismatch', `requested ${translated.claudeModel} but Claude Code reported ${m.model}`);
             break;
           }
+          guardError = toolsProblem(translated, m.tools);
+          if (guardError) break;
         } else if (m.subtype === 'model_refusal_no_fallback') {
           facts.refusalNoFallback = true;
           refusalCategory = m.api_refusal_category ?? null;
@@ -165,10 +187,11 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
         const ev = m.event;
         if (ev.type === 'message_start') {
           if (!servedModelMatches(translated.claudeModel, ev.message.model)) {
-            guardError = `requested ${translated.claudeModel} but the reply came from ${ev.message.model}`;
+            guardError = bridgeError('model-mismatch', `requested ${translated.claudeModel} but the reply came from ${ev.message.model}`);
             break;
           }
           facts.sawMessageStart = true;
+          facts.lastStopReason = null;
           if (streamUsage === null) streamUsage = usageOf(ev.message.usage);
           if (!started) {
             started = true;
@@ -177,7 +200,8 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
           }
         } else if (ev.type === 'message_delta') {
           if (ev.delta.stop_reason === 'refusal') facts.stopReasonRefusal = true;
-          facts.lastStopReason = ev.delta.stop_reason ?? null;
+          // After a cut inside a tool call Claude Code adds a second delta with no reason.
+          facts.lastStopReason = ev.delta.stop_reason ?? facts.lastStopReason;
           const out = (ev.usage as { output_tokens?: number } | undefined)?.output_tokens;
           // Cast: TypeScript does not follow the assignment at message_start inside this loop.
           const soFar = streamUsage as TokenUsage | null;
@@ -190,7 +214,22 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
               facts.sawText = true;
               yield { type: 'text', text: ev.delta.text };
             }
+          } else if (ev.delta.type === 'input_json_delta') {
+            if (openCall?.block === ev.index && ev.delta.partial_json) {
+              openCall.empty = false;
+              yield { type: 'tool-arguments', index: openCall.index, json: ev.delta.partial_json };
+            }
           }
+        } else if (ev.type === 'content_block_start' && started) {
+          if (ev.content_block.type === 'tool_use') {
+            facts.sawToolCall = true;
+            openCall = { block: ev.index, index: toolCalls++, empty: true };
+            yield { type: 'tool-call', index: openCall.index, id: ev.content_block.id, name: ev.content_block.name };
+          }
+        } else if (ev.type === 'content_block_stop') {
+          // A call without arguments streams none; clients parse them as JSON.
+          if (openCall?.block === ev.index && openCall.empty) yield { type: 'tool-arguments', index: openCall.index, json: '{}' };
+          openCall = null;
         }
       } else if (m.type === 'assistant') {
         if (m.parent_tool_use_id !== null) continue;
@@ -232,7 +271,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
 
   if (signal.aborted) return;
   if (guardError) {
-    yield { type: 'error', error: bridgeError('model-mismatch', guardError) };
+    yield { type: 'error', error: guardError };
     return;
   }
   if (timedOut && !facts.result) {

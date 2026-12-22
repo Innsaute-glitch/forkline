@@ -4,7 +4,7 @@ import { classifyOutcome, EMPTY_USAGE, type OutcomeFacts, type ResultFacts } fro
 const NOW = 1_000_000;
 const facts = (over: Partial<OutcomeFacts> = {}): OutcomeFacts => ({
   refusalNoFallback: false, refusalFallback: false, stopReasonRefusal: false,
-  sawMessageStart: true, sawText: true, assistantErrors: [], syntheticText: [], budgetStop: false, lastStopReason: 'end_turn', ...over,
+  sawMessageStart: true, sawText: true, sawToolCall: false, assistantErrors: [], syntheticText: [], budgetStop: false, lastStopReason: 'end_turn', ...over,
 });
 const result = (over: Partial<ResultFacts> = {}): ResultFacts => ({
   isError: false, subtype: 'success', apiErrorStatus: null, stopReason: 'end_turn', message: 'reply',
