@@ -2,10 +2,14 @@
 import type { Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.js';
 import { toContent } from '../transcript/index.js';
-import { CLAUDE_ENV, REPLY_BUDGET_USD } from '../constants.js';
+import { CACHE_MARKER, CLAUDE_ENV, REPLY_BUDGET_USD } from '../constants.js';
 import type { RoutePlan, TranslatedRequest } from '../types.js';
 import { CLIENT_SERVER, clientToolServer } from './client-tools.js';
 import { buildSubprocessEnv } from './env.js';
+
+/** The marker changes no text: Claude Code removes it and caches the texts before it separately. */
+const withCacheMarker = (texts: string[], split: number | undefined): string[] =>
+  split === undefined ? texts : [...texts.slice(0, split), CACHE_MARKER, ...texts.slice(split)];
 
 /**
  * Options for one run. `sessionId` goes only to A: the SDK rejects it together with `resume`. `fallbackModel` is never set.
@@ -20,7 +24,7 @@ export function buildQueryOptions(
   const options: Options = {
     cwd: config.paths.workDir,
     model: translated.claudeModel,
-    systemPrompt: { type: 'custom', prompt: translated.systemPrompt, snapshot: false },
+    systemPrompt: { type: 'custom', prompt: withCacheMarker(translated.systemPrompt, plan.cacheSplit), snapshot: false },
     tools: [],
     skills: [],
     settingSources: [],

@@ -33,7 +33,7 @@ Forkline rebuilds every request and stores no chats. Prompt caching works on con
 | Regenerate (identical request) | 100% |
 | Next turn, with extra context after the latest message | 84% |
 | Edit an earlier message | 48% (the system prompt) |
-| Change the system prompt | 0% |
+| Change the system prompt | 0%, or most of what stands before the change with the [cache split](#cache-split) |
 
 [docs/task-5-store-design.md](docs/task-5-store-design.md) explains why there is no session store, and when one would be worth adding.
 
@@ -76,6 +76,7 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | `message-name-ignored` | A message's `name` was ignored: Claude has no such field |
 | `image-detail-ignored` | An image's `detail` was ignored, unless it was `auto` |
 | `reasoning-replay-ignored` | Reasoning resent on an assistant message was ignored |
+| `cache-marker-ignored` | A [cache marker](#cache-split) had no effect and was left out |
 | `continue-nudge-as-user` | A system message after a final assistant message was sent as the user's message, so a client's Continue action works |
 
 ## Tools
@@ -175,7 +176,16 @@ Each model can also set these:
 | `foldsSystemMessages` | Set for models where Claude Code turns system messages into user text |
 | `clientTools` | Set to `true` for models that may use the client's tools. See [Tools](#tools) |
 
-### Start flag
+### Start flags
+
+Pass them after `--`; they can be combined. Forkline refuses to start on any argument it doesn't know, so a mistyped flag can't go unnoticed.
+
+| Flag | Effect |
+|---|---|
+| `--own-label` | Names Forkline as the client on each request. See below |
+| `--manual-dynamic-cache` | Splits the system prompt for caching at your own marker instead of automatically. See [Cache split](#cache-split) |
+
+#### Own label
 
 `--own-label` makes Claude Code name Forkline as the client on each request (`forkline`) instead of the Agent SDK's default `sdk-ts`. It is off unless you pass it:
 
@@ -188,8 +198,6 @@ Why it exists: public tests ([anthropics/claude-code#97074](https://github.com/a
 What it changes:
 - The label, in the request's user-agent, billing line and metadata. Nothing else in the request changes.
 - Claude Code makes empty folders for each request in Forkline's temp folder. They are removed when Forkline starts or stops.
-
-Forkline also refuses to start on any argument it doesn't know, so a mistyped flag can't leave the label off without you noticing.
 
 ## API
 
@@ -247,7 +255,18 @@ Clients often add extra context that changes between turns, such as retrieved no
 | After the latest message | 84% | 84% |
 | After the previous user message | 47% | 47% |
 
+These figures are without the cache split below, which helps the first row.
+
 Constant context works best near the top. Context that changes suits the end, where the cost stays flat as a chat grows.
+
+### Cache split
+
+Claude Code normally caches the system prompt as one piece, so a change near its end throws all of it away. Forkline marks where the changing part begins, and the part before it stays cached. The text the model reads is the same either way.
+
+- **Automatic (the default).** Forkline compares the system messages of each request with those of the last hour and splits where they start to differ. The first request with a change still writes everything; later ones read the steady part from cache. If the steady part grows or is edited, the split moves as soon as the saving pays for writing it once more, so a small steady text can take several requests to join. In a test with a 6k-token system prompt and a different last message each time, the third and later requests read over 99% from cache. Without the split it is 0%.
+- **By hand, with `--manual-dynamic-cache`.** Send a system message that holds only `__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__`, after the constant part, with the changing part right after it and before the first message of the chat. It works from the first request. Without a marker nothing is split. A marker that has no effect, because it stands elsewhere or the flag is missing, is left out and reported as `cache-marker-ignored`.
+
+The split falls between system messages, never inside one, so a client that joins its whole system prompt into one message gets none. The chat itself comes after the system prompt, so it is still written again whenever the changing part changes. For the automatic split Forkline keeps hashes of system messages in memory, never the text, and forgets them after an hour or a restart. The `cacheSplit` field of each `request` log line has the number of system messages before the split, Forkline's own header included, or `null`.
 
 ## Deployment
 

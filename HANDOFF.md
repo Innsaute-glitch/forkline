@@ -6,10 +6,11 @@ Read this first if you are a new session or a new agent. It should be enough to 
 
 ## Current state
 
-Last updated 2026-12-22.
+Last updated 2026-12-26.
 
 - **Status:** v0 is finished. A real phone test through Lumiverse on Sonnet 5.5 passed (edits, regenerations, continue, stop mid-reply, reasoning display, cache reads, system prompt changes), but on engine 0.3.318, and it has not been repeated. Lumiverse and LumiAgent have not been tried since client tools and the simplification.
 - **Simplification (2026-12-22):** contract version 13, merged into `main`. Every chat takes one route and Claude Code's added text is switched off with two env variables. 378 unit tests, the 8 live tests and all 23 regression checks passed (13 models served; the 3 Fable models skipped for credits). Check 2 (Haiku quoting its own first reply) misses now and then on identical requests: that is the model. Old config files still load.
+- **Cache split (2026-12-26):** contract version 14. A system prompt whose end changes keeps its first part cached: automatically, or at the client's marker with the start flag `--manual-dynamic-cache`. Check 24 covers both. See Caching under "Things that were hard to learn".
 - **Own entrypoint label:** start flag `--own-label`, off by default. See Open items.
 - **Wave tooling:** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` is local, at the simplification merge.
 - **Client tools (2026-12-22):** merged into `main`. An agent loop over HTTP edited a made-up file on Haiku 5.5 and Sonnet 5.5. An existing config needs `"clientTools": true` added to its models by hand.
@@ -26,7 +27,7 @@ These are decisions, not suggestions. Don't change them without asking.
 1. **Only the official, unmodified Claude Code binary talks to Anthropic.** No raw API calls, and no reading, refreshing or forwarding OAuth tokens in bridge code. The only exception is passing the token into the subprocess environment.
 2. **Never put a patched or modified Claude Code binary in this repo, and never run one under Forkline.** This is what separates the project from tools that break the terms and risk account bans. On the developer side, reading the binary to understand it and running whatever tests a bug needs are fine.
 3. **Send as-is, never silently change.** Forkline forwards what the client sent. Every change is a reported adjustment.
-4. **Cache is the client's job.** Never reshape a request to improve caching.
+4. **Cache is the client's job.** Never reshape a request to improve caching. One exception (owner, 2026-12-26): the cache split, which changes no text the model reads.
 5. **Rebuilding from the client's history is the core design.** There is no "flatten history into text" fallback anywhere.
 6. **Single user. Text and the client's own tools; Claude Code's own tools stay off** (changed by the owner on 2026-12-22). Never offer this to other people.
 7. **Reasoning is shown** when the model produces it.
@@ -151,6 +152,13 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 
 **Own label** (`--own-label`, `config.ownLabel`, off by default) sets `CLAUDE_CODE_ENTRYPOINT=forkline`; off, the SDK sets `sdk-ts`. Nothing else in the request changes. Under the label Claude Code makes two empty folders per run in the temp folder; they stay until the next start or stop. `main.ts` refuses unknown start arguments.
 
+**Cache split.** `src/router/cache-split.ts` picks how many leading system texts to cache on their own, the router puts that number in `RoutePlan.cacheSplit`, and `buildQueryOptions` places the SDK's marker there. It compares hashes with every request of the last hour (at most 200 different system prompts), whatever chat they belong to:
+- The same texts as an earlier request go out with the same split, because the cache only fits a prompt that is cut the same way. Measured on Haiku: the same text split and then unsplit, or the other way round, read 0. So did a split prompt after an unsplit one that ended where the split is.
+- Otherwise it takes the longest beginning that an earlier split left in the cache. With none, it takes the longest one it shares with an earlier request, since all is written anyway.
+- A longer beginning is taken instead once the requests that shared it would together have saved what writing it once more costs. So a large steady part joins after a request or two, and a small one later.
+- A first version kept one split per chat, told apart by the first message, and let it only shrink. One odd request then spoiled it for good, also for new chats. Don't go back to that.
+- With `--manual-dynamic-cache` (`config.manualDynamicCache`) only the client's marker counts. The translator takes every marker message out before it looks at the chat.
+
 **Adjustment header:** client field names can reach it through `<field>-ignored`, so values are made header-safe in `adjustmentsHeader`. An illegal value throws after the run has started.
 
 ## Things that were hard to learn
@@ -167,6 +175,10 @@ Each of these took measurement. Trust them over intuition, and re-measure after 
 **Made-up replies.** Where a stored history ends without a reply, or an assistant message is empty, Claude Code puts in an assistant turn saying `No response requested.` Case E avoids the first, and the translator drops empty assistant messages (`blank-assistant-dropped`).
 
 **Caching.** It works on content, not sessions, so a rebuild gets the same hits a stored session would. On 17k tokens: regenerate 100%, next turn 82 to 84%, edit 47 to 48% (the system prompt only), changed system prompt 0%. This doesn't depend on the injected-text removal. An early research note said rebuilds cached only the system prompt; that couldn't be reproduced, and the reason is unknown.
+- Claude Code puts one cache point at the end of the system prompt, so a change anywhere in it loses all of it. The SDK's `SYSTEM_PROMPT_DYNAMIC_BOUNDARY`, as an element of its own in the `systemPrompt` array, adds a second one there with the same 1 h lifetime. The text stays the same to the byte. Measured on Haiku with 9k tokens and a changed last system text: 8,889 of 8,993 read from cache with the marker, 0 without.
+- The marker works only as an exact element of its own. Inside a longer text, or with a space or line break around it, it reaches the model as text. A second marker, or one at the very end, does nothing. Blank text after it is handled by Claude Code, and a 12-step tool loop still has 3 cache points, of the API's 4 (local captures). With tools, Haiku read 6,924 of 7,006 tokens with a changed last text.
+
+**Thinking on Opus 5.6** (one small run, 2026-12-26). `content_block_start` with a `thinking` block came at 3.3 s, then empty `thinking_delta`s and `system/thinking_tokens`, and the whole summary in one piece at 6.15 s, right before the text. Haiku 5.5 streamed its thinking bit by bit. Clients that time the thinking from the first reasoning text to the first reply text therefore show 0 s on Opus 5.6.
 
 **System message positions.** In the request, a system message only exists right after a user message.
 - One that follows a user message stays.
@@ -241,7 +253,7 @@ Don't reopen these without new evidence.
 3. Run `npm run regression`. Check 14 fails if the injected text returns, check 6 if caching changes, and check 11 if the injected text grows.
 4. If check 11 changed for an understood reason, run `--record-baseline`.
 5. A new model needs `maxOutputTokens` in config, plus `foldsSystemMessages` if Claude Code folds its system messages, and `clientTools` once it is tested with tools.
-6. Config fallbacks: if check 17 fails or chats get no reply (the stored live message), set `firstMessage: "plain"`, which also turns client tools off. If check 18 fails or every request ends in an error (the budget ending), set `outputLimit: "continue"`. If check 19 fails, start without `--own-label`. If check 23 fails, chats are being left on disk. Then fix the cause.
+6. Config fallbacks: if check 17 fails or chats get no reply (the stored live message), set `firstMessage: "plain"`, which also turns client tools off. If check 18 fails or every request ends in an error (the budget ending), set `outputLimit: "continue"`. If check 19 fails, start without `--own-label`. If check 23 fails, chats are being left on disk. If check 24 fails, start with `--manual-dynamic-cache` and send no marker: then nothing is split. Then fix the cause.
 7. If check 14 fails, see "If Anthropic closes the injected-text workaround" in `docs/task-5-store-design.md`. A store is not the fix.
 
 ## Working style

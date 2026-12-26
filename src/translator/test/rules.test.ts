@@ -585,3 +585,59 @@ describe('adjustments list', () => {
     ]);
   });
 });
+
+describe('the cache marker', () => {
+  const MARKER = '__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__';
+  const sys = (content: string): OpenAIMessage => ({ role: 'system', content });
+  const manual = () => ({ ...goldenConfig(), manualDynamicCache: true });
+
+  it('with manualDynamicCache, gives its place and is not text, also with space around it', () => {
+    for (const marker of [MARKER, ` ${MARKER}\n`]) {
+      const value = ok(base({}, [sys('Rules.'), sys(marker), sys('Note.'), user('Hi')]), manual());
+      expect(value.systemPrompt.slice(1)).toEqual(['Rules.', 'Note.']);
+      // The header and "Rules." stand before it.
+      expect(value.markedSplit).toBe(2);
+      expect(value.adjustments).not.toContain('cache-marker-ignored');
+    }
+  });
+
+  it('without the flag, is left out and reported', () => {
+    const value = ok(base({}, [sys('Rules.'), sys(MARKER), sys('Note.'), user('Hi')]));
+    expect(value.systemPrompt.slice(1)).toEqual(['Rules.', 'Note.']);
+    expect(value).not.toHaveProperty('markedSplit');
+    expect(value.adjustments).toContain('cache-marker-ignored');
+  });
+
+  it('counts once: a second one, or one after the chat has begun, is left out and reported', () => {
+    const twice = ok(base({}, [sys('Rules.'), sys(MARKER), sys('Note.'), sys(MARKER), user('Hi')]), manual());
+    expect(twice).toMatchObject({ markedSplit: 2 });
+    expect(twice.systemPrompt.slice(1)).toEqual(['Rules.', 'Note.']);
+    expect(twice.adjustments).toContain('cache-marker-ignored');
+    const late = ok(base({}, [sys('Rules.'), user('Hi'), sys(MARKER)]), manual());
+    expect(late).not.toHaveProperty('markedSplit');
+    expect(late.history).toEqual([]);
+    expect(late.adjustments).toContain('cache-marker-ignored');
+  });
+
+  it('does nothing with no system text after it, and says so', () => {
+    const value = ok(base({}, [sys('Rules.'), sys(MARKER), user('Hi')]), manual());
+    expect(value).not.toHaveProperty('markedSplit');
+    expect(value.adjustments).toContain('cache-marker-ignored');
+  });
+
+  it('is never taken for the nudge of a Continue request', () => {
+    const chat: OpenAIMessage[] = [user('Hi'), { role: 'assistant', content: 'Once upon' }];
+    const nudged = ok(base({}, [...chat, sys('Go on.'), sys(MARKER)]));
+    expect(nudged.livePrompt.content).toBe('Go on.');
+    expect(JSON.stringify(nudged.history)).not.toContain(MARKER);
+    // Without a nudge it is a plain prefill, as it would be without the marker.
+    expect(bad(base({}, [...chat, sys(MARKER)])).status).toBe(400);
+  });
+
+  it('leaves text that only mentions the marker alone', () => {
+    const value = ok(base({}, [sys(`About ${MARKER}.`), user(MARKER)]), manual());
+    expect(value.systemPrompt[1]).toBe(`About ${MARKER}.`);
+    expect(value.livePrompt.content).toBe(MARKER);
+    expect(value.adjustments).not.toContain('cache-marker-ignored');
+  });
+});

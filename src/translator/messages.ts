@@ -1,4 +1,4 @@
-import { ADJUSTMENT, TOOL_RESULTS_NOTE } from '../constants.js';
+import { ADJUSTMENT, CACHE_MARKER, TOOL_RESULTS_NOTE } from '../constants.js';
 import { bridgeError } from '../errors.js';
 import type { BridgeErrorInfo, ChatItem, HistoryItem, MessageContent, OpenAIContentPart, ToolCall } from '../types.js';
 import { normalizeToolCalls, pairingProblem } from './tools.js';
@@ -149,7 +149,15 @@ export interface SplitMessages {
   history: HistoryItem[];
   livePrompt: ChatItem & { role: 'user' };
   adjustments: string[];
+  /**
+   * The client's cache markers, which are taken out: how many leading system texts stand before each,
+   * or null for one that is not among them.
+   */
+  cacheMarkers: (number | null)[];
 }
+
+const isCacheMarker = (message: NormalizedMessage): boolean =>
+  message.role === 'system' && typeof message.content === 'string' && message.content.trim() === CACHE_MARKER;
 
 /**
  * Validates and splits `messages` into system prompt, history and live prompt. `firstMessage` is
@@ -160,10 +168,16 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', to
   if (!Array.isArray(raw) || raw.length === 0) return fail('messages must be a non-empty array');
 
   const messages: NormalizedMessage[] = [];
+  const cacheMarkers: (number | null)[] = [];
   for (let i = 0; i < raw.length; i++) {
     const normalized = normalizeMessage(raw[i], i, tools);
     if (!normalized.ok) return normalized;
-    messages.push(normalized.value);
+    // Never text for the model, wherever it stands, so nothing below sees it.
+    if (isCacheMarker(normalized.value)) {
+      cacheMarkers.push(messages.every((message) => message.role === 'system') ? messages.length : null);
+    } else {
+      messages.push(normalized.value);
+    }
   }
   const unpaired = pairingProblem(messages);
   if (unpaired) return fail(unpaired);
@@ -260,6 +274,7 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', to
       history,
       livePrompt: { role: 'user', content: live.content },
       adjustments: [...adjustments],
+      cacheMarkers,
     },
   };
 }

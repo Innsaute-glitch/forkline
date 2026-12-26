@@ -18,6 +18,8 @@ export const ADJUSTMENT = {
   systemPositionChanged: 'system-position-changed',
   continueNudgeAsUser: 'continue-nudge-as-user',
   reasoningReplayIgnored: 'reasoning-replay-ignored',
+  /** The client's cache marker had no effect and was left out. */
+  cacheMarkerIgnored: 'cache-marker-ignored',
   /** Claude Code sorts the tools and reorders root schema keys on every request that has any. */
   toolsNormalized: 'tools-normalized',
   toolStrictDropped: 'tool-strict-dropped',
@@ -118,7 +120,14 @@ export const OWN_ENTRYPOINT_LABEL = 'forkline';
 /** Command-line flags `main.ts` accepts. Any other argument stops startup. */
 export const START_FLAGS = {
   ownLabel: '--own-label',
+  manualDynamicCache: '--manual-dynamic-cache',
 } as const;
+
+/**
+ * A system text of its own that splits the system prompt for caching: Claude Code removes it and
+ * caches what stands before it separately. Must equal the SDK's SYSTEM_PROMPT_DYNAMIC_BOUNDARY.
+ */
+export const CACHE_MARKER = '__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__';
 
 /** Copied from the parent process into the Claude Code environment when present. */
 export const PASSTHROUGH_ENV: readonly string[] = ['PATH', 'HOME', 'LANG', 'TZ'];

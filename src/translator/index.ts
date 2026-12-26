@@ -17,6 +17,11 @@ export function translate(request: ChatRequest, config: Config): TranslateResult
   const resolved = resolveParams(request, config);
   if (!resolved.ok) return resolved;
 
+  // A cache marker counts only with `manualDynamicCache`, and only where system text follows it.
+  const { cacheMarkers, systemTexts } = split.value;
+  const usable = cacheMarkers.filter((before) => before !== null && before < systemTexts.length);
+  const marked = config.manualDynamicCache ? usable[0] : undefined;
+
   const folds =
     split.value.history.some((item) => item.role === 'system') &&
     config.models.find((model) => model.claudeModel === resolved.value.claudeModel)?.foldsSystemMessages === true;
@@ -28,6 +33,7 @@ export function translate(request: ChatRequest, config: Config): TranslateResult
       // Claude Code's own environment, model and date text is switched off on every run.
       ADJUSTMENT.environmentBlockReplaced,
       ...split.value.adjustments,
+      ...(cacheMarkers.length > (marked == null ? 0 : 1) ? [ADJUSTMENT.cacheMarkerIgnored] : []),
       ...resolved.value.adjustments,
     ]),
   ].sort();
@@ -54,7 +60,8 @@ export function translate(request: ChatRequest, config: Config): TranslateResult
     value: {
       responseModel: resolved.value.responseModel,
       claudeModel: resolved.value.claudeModel,
-      systemPrompt: [header, ...split.value.systemTexts],
+      systemPrompt: [header, ...systemTexts],
+      ...(marked == null ? {} : { markedSplit: marked + 1 }),
       history: split.value.history,
       livePrompt: split.value.livePrompt,
       params: resolved.value.params,

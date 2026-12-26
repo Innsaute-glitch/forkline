@@ -75,8 +75,10 @@ export interface TranslatedRequest {
   responseModel: string;
   /** Full Claude model id handed to the SDK. */
   claudeModel: string;
-  /** [systemHeader, ...leading system texts]. */
+  /** [systemHeader, ...leading system texts]. Never holds the cache marker. */
   systemPrompt: string[];
+  /** With `manualDynamicCache`: how many system texts stand before the client's cache marker. */
+  markedSplit?: number;
   /** Everything before the live prompt, in final order (D10 move already applied). */
   history: HistoryItem[];
   livePrompt: ChatItem & { role: 'user' };
@@ -137,6 +139,8 @@ export interface RoutePlan {
   sessionId: string;
   /** Holds the chat for D and E. Empty for A. */
   sessionStore: SessionStore;
+  /** How many leading system texts to cache on their own. Absent: the system prompt is not split. */
+  cacheSplit?: number;
 }
 
 export interface Router {

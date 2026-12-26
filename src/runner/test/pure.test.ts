@@ -1,3 +1,4 @@
+import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 import { ENV } from '../../constants.js';
 import { createRouter } from '../../router/index.js';
@@ -95,6 +96,15 @@ describe('buildQueryOptions', () => {
       expect(run(false, p)).toBeUndefined();
       expect(run(true, p)).toBe('forkline');
     }
+  });
+
+  it('puts the cache marker at the planned split, and nowhere without one', () => {
+    const t = { ...translated(), systemPrompt: ['header', 'rules', 'note'] };
+    const prompt = (cacheSplit?: number) =>
+      (buildQueryOptions(t, plan(cacheSplit === undefined ? {} : { cacheSplit }), goldenConfig(), abort).systemPrompt as { prompt: string[] }).prompt;
+    expect(prompt()).toEqual(['header', 'rules', 'note']);
+    expect(prompt(2)).toEqual(['header', 'rules', SYSTEM_PROMPT_DYNAMIC_BOUNDARY, 'note']);
+    expect(t.systemPrompt).toEqual(['header', 'rules', 'note']);
   });
 
   it('sets the fixed options and never fallbackModel', () => {

@@ -69,6 +69,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         model: '',
         stream: false,
         routeCase: null,
+        cacheSplit: null,
         status: info.status,
         adjustments: [],
         durationMs: Math.round(reply.elapsedTime),

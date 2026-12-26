@@ -9,6 +9,8 @@ export interface RequestLogFields {
   model: string;
   stream: boolean;
   routeCase: string | null;
+  /** How many leading system texts were cached on their own, or null for no split. */
+  cacheSplit: number | null;
   status: number;
   adjustments: string[];
   durationMs: number;

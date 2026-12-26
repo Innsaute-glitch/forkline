@@ -107,6 +107,8 @@ export interface Secrets {
 export interface StartOptions {
   /** Send Forkline's own entrypoint label instead of the SDK's `sdk-ts`. Off unless the start flag is given. */
   ownLabel: boolean;
+  /** Split the system prompt for caching at the client's marker instead of automatically. */
+  manualDynamicCache: boolean;
 }
 
 export type Config = FileConfig & StartOptions & { secrets: Secrets };
@@ -145,6 +147,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv, baseDir = proc
     },
     secrets: { apiKey, claudeToken },
     ownLabel: false,
+    manualDynamicCache: false,
   };
 }
 
@@ -155,7 +158,10 @@ export function parseStartArgs(argv: readonly string[]): StartOptions {
   if (unknown.length > 0) {
     throw new ConfigError(`Unknown start argument: ${unknown.join(' ')}. Known: ${known.join(' ')}`);
   }
-  return { ownLabel: argv.includes(START_FLAGS.ownLabel) };
+  return {
+    ownLabel: argv.includes(START_FLAGS.ownLabel),
+    manualDynamicCache: argv.includes(START_FLAGS.manualDynamicCache),
+  };
 }
 
 /** Reads the file named by FORKLINE_CONFIG, or the dev config. */
