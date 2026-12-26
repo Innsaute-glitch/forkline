@@ -54,7 +54,7 @@ These are gitignored and exist only on the owner's machine. A fresh clone doesn'
 | `scripts/` | `log.sh`, which appends a line to `tasks/log.tsv` |
 | `secrets/forkline.env` | `FORKLINE_API_KEY` and `FORKLINE_CLAUDE_TOKEN`. Never print it |
 | `tools/captures/` | Private chat captures. Never open it |
-| `reference/` | Cloned reference projects. `CLAUDE.md` names one that must never be opened because it is AGPL. `reference/Lumiverse/` is read-only, for checking client behaviour; copy nothing |
+| `reference/` | Cloned reference projects. Read any of them, but copy no code and don't change them |
 
 If those files exist, add new findings to `plan-brief.md` as well as here. If they don't, this file is the record.
 
