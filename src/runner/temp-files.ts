@@ -15,13 +15,12 @@ export function removePrivateTempDir(config: Pick<Config, 'paths'>): void {
 
 /**
  * Empties the folder and points this process's temp files at it, which is where the SDK looks.
- * Also removes transcripts an earlier version left in the config folder. Only safe while no run is
- * active, so only at startup, and each server needs a config folder of its own.
+ * Nothing else in the config folder is touched: it could be the owner's own `~/.claude`. Only safe while
+ * no run is active, so only at startup, and each server needs a config folder of its own.
  */
 export function usePrivateTempDir(config: Pick<Config, 'paths'>): void {
   const dir = privateTempDir(config);
   removePrivateTempDir(config);
-  rmSync(join(config.paths.configDir, 'projects'), { recursive: true, force: true });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   process.env.TMPDIR = dir;
 }

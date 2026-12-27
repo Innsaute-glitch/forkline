@@ -106,7 +106,7 @@ export type BridgeErrorCode =
   | 'not-found' // 404
   | 'body-too-large' // 413
   | 'usage-limit' // 429, retryAfterSeconds when known
-  | 'auth-failed' // 502 "Claude Code is not signed in"
+  | 'auth-failed' // 502 Claude refused the sign-in
   | 'model-mismatch' // 502 model guard
   | 'session-stale' // 502 Claude Code did not find the stored chat
   | 'upstream' // 502 anything else
@@ -154,6 +154,8 @@ export interface TokenUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** Part of `outputTokens`. Unset when Claude Code did not report it. */
+  thinkingTokens?: number;
 }
 
 export type FinishReason = 'stop' | 'length' | 'content_filter' | 'tool_calls';
@@ -219,6 +221,7 @@ export interface WireUsage {
   completion_tokens: number;
   total_tokens: number;
   prompt_tokens_details: { cached_tokens: number };
+  completion_tokens_details?: { reasoning_tokens: number };
   cache_read_input_tokens: number;
   cache_creation_input_tokens: number;
 }

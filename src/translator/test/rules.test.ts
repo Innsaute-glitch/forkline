@@ -527,6 +527,39 @@ describe('reasoning_effort', () => {
   });
 });
 
+describe('reasoning: { effort }, as Lumiverse sends it', () => {
+  it.each(['low', 'medium', 'high', 'xhigh', 'max'])('passes %s on', (effort) => {
+    const value = ok(base({ reasoning: { effort } }));
+    expect(value.params.effort).toBe(effort);
+    expect(value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
+  });
+
+  it.each(['minimal', 'none'])('maps %s to low with effort-mapped', (effort) => {
+    const value = ok(base({ reasoning: { effort } }));
+    expect(value.params.effort).toBe('low');
+    expect(value.adjustments).toContain('effort-mapped');
+    expect(value.adjustments).not.toContain('reasoning-ignored');
+  });
+
+  it('reasoning_effort wins, and the other is reported', () => {
+    const value = ok(base({ reasoning_effort: 'low', reasoning: { effort: 'max' } }));
+    expect(value.params.effort).toBe('low');
+    expect(value.adjustments).toContain('reasoning-ignored');
+  });
+
+  it('uses the effort and still reports keys that have no effect', () => {
+    const value = ok(base({ reasoning: { effort: 'high', max_tokens: 2000 } }));
+    expect(value.params.effort).toBe('high');
+    expect(value.adjustments).toContain('reasoning-ignored');
+  });
+
+  it.each([{ effort: 'auto' }, { effort: 3 }, { enabled: true }, {}, 'high'])('ignores and reports %j', (reasoning) => {
+    const value = ok(base({ reasoning }));
+    expect(value.params.effort).toBe(goldenConfig().defaultEffort);
+    expect(value.adjustments).toContain('reasoning-ignored');
+  });
+});
+
 describe('stop and stream_options', () => {
   it('accepts a string, drops empty strings', () => {
     expect(ok(base({ stop: '\nUser:' })).params.stop).toEqual(['\nUser:']);

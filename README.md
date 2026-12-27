@@ -44,7 +44,8 @@ Forkline rebuilds every request and stores no chats. Prompt caching works on con
 - `stop` strings, enforced on the visible text.
 - Images in user messages, as base64 `data:` URLs.
 - The client's own tools: calls are returned to the client, and results sent back are passed on. See [Tools](#tools).
-- `reasoning_effort` and `max_tokens` mapping.
+- `reasoning_effort` (or `reasoning: { "effort": ... }`) and `max_tokens` mapping.
+- Token usage with cached and thinking tokens, in the OpenAI fields.
 - Mid-conversation system messages, kept as real system messages.
 - A model guard. If Claude Code serves a different model from the one requested, the request fails instead of quietly substituting.
 - Real HTTP errors. The status is held until the model has actually started, so failures before any output are not disguised as a 200.
@@ -67,7 +68,8 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | `tool_choice-ignored` | `tool_choice` was not `auto`. The model still decides for itself |
 | `tool-results-note-added` | The request ended on tool results, so `[End of tool results]` was added after them |
 | `max-tokens-capped` | `max_tokens` was above the model's limit and was lowered |
-| `effort-mapped` | `reasoning_effort` of `minimal` or `none` became `low` |
+| `effort-mapped` | A reasoning effort of `minimal` or `none` became `low` |
+| `thinking-signal-added` | Streamed replies only, unless `thinkingDisplay` is `omitted`: if the model thinks, one invisible zero-width space is sent as the first piece of reasoning, so the client can show that thinking has begun |
 | `trailing-system-moved` | System messages after the last user message were moved in the transcript |
 | `system-position-changed` | A system message could not keep its exact position or role |
 | `blank-user-dropped` | A blank user message in the history was removed, because the API rejects it |
@@ -156,7 +158,7 @@ Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json`
 | `defaultModel` | Used when the client sends an unknown model |
 | `systemHeader` | Text added before the client's system prompt |
 | `thinkingDisplay` | `summarized` or `omitted` |
-| `defaultEffort` | Used when the client sends no `reasoning_effort` |
+| `defaultEffort` | Used when the client sends no reasoning effort |
 | `adjustments` | `report` or `reject` |
 | `outputLimit` | `stop` (default) or `continue`. `stop` ends a reply that reaches `max_tokens` after one request. It works by setting a near-zero `maxBudgetUsd`, which makes Claude Code stop after each response. `continue` is a fallback in case an engine update breaks that |
 | `firstMessage` | `seeded` (default) or `plain`. How the latest message of any chat reaches Claude Code: stored with the rest of the chat, or sent as a prompt. `plain` is a fallback in case an engine update breaks the default, and turns client tools off |

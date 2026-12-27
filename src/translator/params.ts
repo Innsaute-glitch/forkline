@@ -73,8 +73,9 @@ export function resolveParams(request: ChatRequest, config: Config): Result<Reso
     }
   }
 
-  // reasoning_effort
+  // reasoning_effort, or the same setting as `reasoning: { effort }`, which Lumiverse sends
   let effort: EffortLevel = config.defaultEffort;
+  let reasoningUsed = false;
   if (isSet(request.reasoning_effort)) {
     const value = request.reasoning_effort;
     if (typeof value === 'string' && EFFORTS.includes(value)) {
@@ -84,6 +85,15 @@ export function resolveParams(request: ChatRequest, config: Config): Result<Reso
       adjustments.add(ADJUSTMENT.effortMapped);
     } else {
       return fail('reasoning_effort must be one of minimal, none, low, medium, high, xhigh, max');
+    }
+  } else if (typeof request.reasoning === 'object' && request.reasoning !== null) {
+    // An unknown value or any other key is reported as `reasoning-ignored`, not refused: clients send more here.
+    const { effort: value, ...rest } = request.reasoning as Record<string, unknown>;
+    const alias = typeof value === 'string' && EFFORT_ALIASES.includes(value);
+    if (alias || (typeof value === 'string' && EFFORTS.includes(value))) {
+      effort = alias ? 'low' : (value as EffortLevel);
+      if (alias) adjustments.add(ADJUSTMENT.effortMapped);
+      reasoningUsed = !Object.values(rest).some(isSet);
     }
   }
 
@@ -108,6 +118,7 @@ export function resolveParams(request: ChatRequest, config: Config): Result<Reso
 
   // every other field becomes <field>-ignored
   for (const [field, value] of Object.entries(request)) {
+    if (field === 'reasoning' && reasoningUsed) continue;
     if (!HANDLED_FIELDS.includes(field) && isSet(value)) adjustments.add(ignoredField(field));
   }
 

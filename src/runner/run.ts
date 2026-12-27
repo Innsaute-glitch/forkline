@@ -1,12 +1,14 @@
 // The run loop: one SDK `query()` turned into RunEvents.
 import { query as sdkQuery, type ModelUsage, type Options, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { Config } from '../config.js';
+import { THINKING_SIGNAL } from '../constants.js';
 import { bridgeError } from '../errors.js';
 import { createLogger, type Logger } from '../logger.js';
 import type { BridgeErrorInfo, RoutePlan, RunEvent, TokenUsage, TranslatedRequest } from '../types.js';
 import { servedModelMatches } from './guard.js';
 import { buildPrompt, buildQueryOptions } from './options.js';
 import {
+  brokeOff,
   classifyOutcome,
   EMPTY_USAGE,
   stripThrownPrefix,
@@ -14,6 +16,7 @@ import {
   type ResultFacts,
 } from './outcome.js';
 import { recordRateLimit } from './rate-limits.js';
+import { stopProcessOnAbort } from './stop-process.js';
 
 export interface RunInput {
   translated: TranslatedRequest;
@@ -33,12 +36,13 @@ const log = (): Logger => (defaultLog ??= createLogger());
 
 /** What the run used. The result's own `usage` leaves out a response that ended on the reply budget. */
 function usageOf(byModel: Record<string, ModelUsage> | undefined): TokenUsage {
-  const total = { ...EMPTY_USAGE };
+  const total: TokenUsage = { ...EMPTY_USAGE };
   for (const used of Object.values(byModel ?? {})) {
     total.inputTokens += used.inputTokens;
     total.outputTokens += used.outputTokens;
     total.cacheReadTokens += used.cacheReadInputTokens;
     total.cacheWriteTokens += used.cacheCreationInputTokens;
+    if (used.thinkingTokens !== undefined) total.thinkingTokens = (total.thinkingTokens ?? 0) + used.thinkingTokens;
   }
   return total;
 }
@@ -88,6 +92,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
   const abort = new AbortController();
   const onSignal = (): void => abort.abort();
   signal.addEventListener('abort', onSignal, { once: true });
+  const stopWatching = stopProcessOnAbort(plan.sessionId, abort.signal);
 
   let timedOut: 'idle' | 'deadline' | null = null;
   let timer: NodeJS.Timeout | undefined;
@@ -114,8 +119,11 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
   };
   let started = false;
   let refusalCategory: string | null = null;
+  /** Ends the run at once, whatever Claude Code sends next. */
   let guardError: BridgeErrorInfo | null = null;
   let toolCalls = 0;
+  /** Send `THINKING_SIGNAL` when the first thinking block opens. A client that does not stream has no use for it. */
+  let signalThinking = translated.params.stream && config.thinkingDisplay !== 'omitted';
   /** The tool call block being streamed. */
   let openCall: { block: number; index: number; empty: boolean } | null = null;
   let query: Query | undefined;
@@ -134,10 +142,14 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
         if (m.subtype === 'init') {
           if (!servedModelMatches(translated.claudeModel, m.model)) {
             guardError = bridgeError('model-mismatch', `requested ${translated.claudeModel} but Claude Code reported ${m.model}`);
+            abort.abort();
             break;
           }
           guardError = toolsProblem(translated, m.tools);
-          if (guardError) break;
+          if (guardError) {
+            abort.abort();
+            break;
+          }
         } else if (m.subtype === 'model_refusal_no_fallback') {
           facts.refusalNoFallback = true;
           refusalCategory = m.api_refusal_category ?? null;
@@ -153,6 +165,13 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
         if (ev.type === 'message_start') {
           if (!servedModelMatches(translated.claudeModel, ev.message.model)) {
             guardError = bridgeError('model-mismatch', `requested ${translated.claudeModel} but the reply came from ${ev.message.model}`);
+            abort.abort();
+            break;
+          }
+          // An API error partway: Claude Code starts the reply again, and the client has the first part already.
+          if (facts.budgetStop && facts.lastStopReason === null && (facts.sawText || facts.sawToolCall)) {
+            guardError = brokeOff();
+            abort.abort();
             break;
           }
           facts.sawMessageStart = true;
@@ -187,6 +206,9 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
             facts.sawToolCall = true;
             openCall = { block: ev.index, index: toolCalls++, empty: true };
             yield { type: 'tool-call', index: openCall.index, id: ev.content_block.id, name: ev.content_block.name };
+          } else if (ev.content_block.type === 'thinking' && signalThinking) {
+            signalThinking = false;
+            yield { type: 'reasoning', text: THINKING_SIGNAL };
           }
         } else if (ev.type === 'content_block_stop') {
           // A call without arguments streams none; clients parse them as JSON.
@@ -214,7 +236,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
       } else if (m.type === 'result') {
         facts.result = resultFacts(m);
         if (m.stop_reason === 'refusal') facts.stopReasonRefusal = true;
-        // Keep draining: the last transcript entries reach the store before the iterator ends.
+        // Keep reading: the iterator ends when the process does, about 30 ms later.
       }
     }
   } catch (cause) {
@@ -226,6 +248,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
     clearTimeout(timer);
     signal.removeEventListener('abort', onSignal);
     abort.abort();
+    stopWatching();
     query?.close();
   }
 

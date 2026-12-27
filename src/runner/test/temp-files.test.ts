@@ -15,7 +15,7 @@ describe('usePrivateTempDir', () => {
     const configDir = mkdtempSync(join(tmpdir(), 'forkline-temp-test-'));
     const config = { paths: { workDir: '/unused', configDir } };
     const dir = privateTempDir(config);
-    // What the SDK leaves after a crash, and a transcript from an earlier version.
+    // What the SDK leaves after a crash, and what `~/.claude` would hold.
     const left = join(dir, 'claude-resume-1', '.claude', 'claude-resume-2', 'projects', '-w');
     mkdirSync(left, { recursive: true });
     writeFileSync(join(left, 'chat.jsonl'), 'x');
@@ -26,7 +26,7 @@ describe('usePrivateTempDir', () => {
     expect(readdirSync(dir)).toEqual([]);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(tmpdir()).toBe(dir);
-    expect(existsSync(join(configDir, 'projects'))).toBe(false);
+    expect(existsSync(join(configDir, 'projects', '-w'))).toBe(true);
     expect(existsSync(join(configDir, 'settings.json'))).toBe(true);
   });
 });

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Config } from '../config.js';
-import { ADJUSTMENT_HEADER } from '../constants.js';
+import { ADJUSTMENT, ADJUSTMENT_HEADER } from '../constants.js';
 import { bridgeError, toErrorBody } from '../errors.js';
 import type { Logger, RequestLogFields } from '../logger.js';
 import type { RunFn } from '../runner/index.js';
@@ -160,7 +160,9 @@ export function createChatHandler(deps: ChatDeps) {
       rec.model = translated.claudeModel;
       rec.stream = translated.params.stream;
       rec.adjustments = translated.adjustments;
-      adjustmentsValue = adjustmentsHeader(translated.adjustments);
+      // The header leaves before any thinking, so this says that the signal is on, not that it was sent.
+      if (rec.stream && config.thinkingDisplay !== 'omitted') rec.adjustments = [...rec.adjustments, ADJUSTMENT.thinkingSignalAdded].sort();
+      adjustmentsValue = adjustmentsHeader(rec.adjustments);
       reply.header(ADJUSTMENT_HEADER, adjustmentsValue);
 
       // ---- Step 2: slot ----

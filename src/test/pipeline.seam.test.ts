@@ -115,7 +115,7 @@ describe('HTTP request through the real translator, router and stream, with a fa
       expect(res.statusCode).toBe(200);
       expect(seen).toEqual(['E']);
       const t = translated('edit', config);
-      expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe(adjustmentsHeader(t.adjustments));
+      expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe(adjustmentsHeader(stream ? [...t.adjustments, 'thinking-signal-added'].sort() : t.adjustments));
       const text = events.flatMap((event) => (event.type === 'text' ? [event.text] : [])).join('');
       if (stream) expect(res.body.endsWith(SSE_DONE)).toBe(true);
       else expect((JSON.parse(res.body) as { choices: { message: { content: string } }[] }).choices[0]!.message.content).toBe(text);
@@ -172,7 +172,7 @@ describe('an agent step that ends on tool results, through every layer', () => {
     expect(res.statusCode).toBe(200);
     expect(types).toEqual(['user', 'assistant', 'user', 'user']);
     expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe(
-      'environment-block-replaced,parallel_tool_calls-ignored,reasoning-replay-ignored,system-header-added,tool-results-note-added,tools-normalized',
+      'environment-block-replaced,parallel_tool_calls-ignored,reasoning-replay-ignored,system-header-added,thinking-signal-added,tool-results-note-added,tools-normalized',
     );
     expect(res.body).toContain('"finish_reason":"tool_calls"');
     expect(res.body.endsWith(SSE_DONE)).toBe(true);

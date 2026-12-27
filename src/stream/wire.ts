@@ -15,6 +15,7 @@ export function toWireUsage(usage: TokenUsage): WireUsage {
     completion_tokens: usage.outputTokens,
     total_tokens: prompt + usage.outputTokens,
     prompt_tokens_details: { cached_tokens: usage.cacheReadTokens },
+    ...(usage.thinkingTokens !== undefined && { completion_tokens_details: { reasoning_tokens: usage.thinkingTokens } }),
     cache_read_input_tokens: usage.cacheReadTokens,
     cache_creation_input_tokens: usage.cacheWriteTokens,
   };

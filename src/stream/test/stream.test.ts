@@ -10,6 +10,7 @@ import type {
   TokenUsage,
 } from '../../types.js';
 import { toCompletion, toSse } from '../index.js';
+import { toWireUsage } from '../wire.js';
 
 type CtxFixture = Omit<StreamContext, 'onStopMatched' | 'onDone'>;
 
@@ -340,5 +341,13 @@ describe('onDone fires once in each outcome', () => {
     await expect(collect(toSse(upstream(), a.ctx))).rejects.toThrow('boom');
     expect(a.done).toHaveLength(1);
     expect(a.done[0]?.error?.code).toBe('upstream');
+  });
+});
+
+describe('thinking tokens', () => {
+  it('go out as reasoning_tokens, zero included, and are left out when unknown', () => {
+    expect(toWireUsage({ ...usage, thinkingTokens: 17 })).toMatchObject({ completion_tokens: 40, completion_tokens_details: { reasoning_tokens: 17 } });
+    expect(toWireUsage({ ...usage, thinkingTokens: 0 })).toMatchObject({ completion_tokens_details: { reasoning_tokens: 0 } });
+    expect(toWireUsage(usage)).not.toHaveProperty('completion_tokens_details');
   });
 });

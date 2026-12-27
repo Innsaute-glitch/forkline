@@ -30,6 +30,8 @@ export function buildSubprocessEnv(
   env[CLAUDE_ENV.disableRefusalFallback] = '1';
   env[CLAUDE_ENV.disableRefusalRetry] = '1';
   env[CLAUDE_ENV.disableTerminalTitle] = '1';
+  env[CLAUDE_ENV.disableNonessentialTraffic] = '1';
+  env[CLAUDE_ENV.disableNonstreamingFallback] = '1';
   if (config.ownLabel) env[CLAUDE_ENV.entrypoint] = OWN_ENTRYPOINT_LABEL;
   if (translated.tools?.length) env[CLAUDE_ENV.mcpNoPrefix] = '1';
   if (translated.params.maxOutputTokens !== null) {

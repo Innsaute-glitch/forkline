@@ -1,6 +1,7 @@
 // Outcome mapping. Pure: the run loop collects facts, this decides.
 // Typed SDK fields first; message text only where no typed field exists.
 import type { SDKAssistantMessageError, TerminalReason } from '@anthropic-ai/claude-agent-sdk';
+import { ENV } from '../constants.js';
 import { bridgeError } from '../errors.js';
 import type { BridgeErrorInfo, FinishReason, TokenUsage } from '../types.js';
 
@@ -63,7 +64,13 @@ const THROWN_PREFIX = 'Claude Code returned an error result: ';
 /** The result subtype when the run went over `maxBudgetUsd`. */
 export const BUDGET_SUBTYPE = 'error_max_budget_usd';
 /** Stop reasons of a response that streamed to its end. */
-const COMPLETE_STOP_REASONS = ['end_turn', 'stop_sequence', 'max_tokens', 'tool_use'];
+const COMPLETE_STOP_REASONS = ['end_turn', 'stop_sequence', 'max_tokens', 'model_context_window_exceeded', 'tool_use'];
+/** Stop reasons of a response that was cut short. */
+const CUT_STOP_REASONS = ['max_tokens', 'model_context_window_exceeded'];
+
+/** The reply stopped before its end: an API error partway, or a dropped connection. */
+export const brokeOff = (): BridgeErrorInfo =>
+  bridgeError('upstream', "Claude's reply broke off before it was finished. Regenerate to try again.");
 
 /** The iterator rethrows an error result as an Error with this prefix; the text after it is Claude's message. */
 export function stripThrownPrefix(message: string): string {
@@ -105,8 +112,8 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
     facts.assistantErrors.length === 0 &&
     facts.syntheticText.length === 0
   ) {
-    // Cut at max_tokens: the text so far, as `length`, even when thinking used the whole limit.
-    if (facts.lastStopReason === 'max_tokens') return { kind: 'finished', finishReason: 'length' };
+    // Cut at a limit: the text so far, as `length`, even when thinking used the whole limit.
+    if (CUT_STOP_REASONS.includes(facts.lastStopReason)) return { kind: 'finished', finishReason: 'length' };
     if (facts.lastStopReason === 'tool_use' && facts.sawToolCall) return { kind: 'finished', finishReason: 'tool_calls' };
     if (!facts.sawText) {
       return { kind: 'error', error: bridgeError('upstream', 'model returned an empty reply') };
@@ -129,7 +136,9 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
     return { kind: 'finished', finishReason: 'length' };
   }
   const synthetic = facts.syntheticText.length > 0;
-  const text = result?.message || facts.syntheticText.at(-1) || (facts.thrownMessage ? stripThrownPrefix(facts.thrownMessage) : '');
+  // The budget is Forkline's own, so its message ("Reached maximum budget") would only mislead.
+  const ownBudget = facts.budgetStop && result?.subtype === BUDGET_SUBTYPE;
+  const text = (ownBudget ? '' : result?.message) || facts.syntheticText.at(-1) || (facts.thrownMessage ? stripThrownPrefix(facts.thrownMessage) : '');
   // A result decides; without one, local text or a thrown error means the run failed.
   const failed = result
     ? result.isError || result.subtype !== 'success'
@@ -161,7 +170,10 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
     return { kind: 'error', error: bridgeError('usage-limit', text || 'usage limit reached', after) };
   }
   if (errors.includes('authentication_failed') || errors.includes('oauth_org_not_allowed')) {
-    return { kind: 'error', error: bridgeError('auth-failed', 'Claude Code is not signed in') };
+    return { kind: 'error', error: bridgeError(
+      'auth-failed',
+      `Claude refused the sign-in${text ? ` (${text})` : ''}. If the token has expired, run \`claude setup-token\` and update ${ENV.claudeToken}. A 403 can also mean that this address is blocked.`,
+    ) };
   }
   // `blocking_limit` is Claude Code refusing to send an over-long prompt when compaction is off.
   if (result?.terminalReason === 'prompt_too_long' || result?.terminalReason === 'blocking_limit') {
@@ -179,6 +191,7 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
   if (text.startsWith('No conversation found')) {
     return { kind: 'error', error: bridgeError('session-stale', text) };
   }
+  if (ownBudget && !text) return { kind: 'error', error: brokeOff() };
   if (failed || (synthetic && !facts.sawText)) {
     return { kind: 'error', error: bridgeError('upstream', text || 'Claude Code reported an error') };
   }
@@ -187,6 +200,10 @@ export function classifyOutcome(facts: OutcomeFacts, nowSeconds: number): Outcom
   }
   if (!facts.sawText) {
     return { kind: 'error', error: bridgeError('upstream', 'model returned an empty reply') };
+  }
+  // The rest came in a way that is not streamed, so what was sent is only the first part.
+  if (facts.budgetStop && facts.closedWithoutReason && facts.lastStopReason === null) {
+    return { kind: 'error', error: brokeOff() };
   }
   return { kind: 'finished', finishReason: result.stopReason === 'max_tokens' ? 'length' : 'stop' };
 }

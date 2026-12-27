@@ -70,7 +70,10 @@ describe('classifyOutcome', () => {
   });
   it('maps auth failures', () => {
     for (const code of ['authentication_failed', 'oauth_org_not_allowed'] as const) {
-      expect(errorOf(facts({ sawText: false, assistantErrors: [code], result: result({ isError: true }) }))).toEqual({ code: 'auth-failed', status: 502, message: 'Claude Code is not signed in' });
+      expect(errorOf(facts({ sawText: false, assistantErrors: [code], result: result({ isError: true, message: 'API Error: 403 Request not allowed' }) }))).toEqual({
+        code: 'auth-failed', status: 502,
+        message: 'Claude refused the sign-in (API Error: 403 Request not allowed). If the token has expired, run `claude setup-token` and update FORKLINE_CLAUDE_TOKEN. A 403 can also mean that this address is blocked.',
+      });
     }
   });
   it('maps terminal reasons', () => {
@@ -126,6 +129,22 @@ describe('the budget ending (outputLimit "stop")', () => {
   it('stays an error when the response did not stream to its end', () => {
     expect(finish(facts({ budgetStop: true, result: budget(), lastStopReason: null })).kind).toBe('error');
     expect(finish(facts({ budgetStop: true, sawMessageStart: false, result: budget(), lastStopReason: null })).kind).toBe('error');
+  });
+
+  it('a dropped connection says so, and never shows the budget that Forkline set itself', () => {
+    const f = facts({ budgetStop: true, result: budget({ message: 'Reached maximum budget ($1e-9)' }), lastStopReason: null });
+    const out = finish(f);
+    expect(out).toEqual({ kind: 'error', error: { code: 'upstream', status: 502, message: "Claude's reply broke off before it was finished. Regenerate to try again." } });
+    const named = finish({ ...f, syntheticText: ['API Error: Overloaded'] });
+    expect(named.kind === 'error' && named.error.message).toBe('API Error: Overloaded');
+  });
+
+  it('a full context window is a cut reply', () => {
+    expect(finish(facts({ budgetStop: true, result: budget(), lastStopReason: 'model_context_window_exceeded' }))).toEqual({ kind: 'finished', finishReason: 'length' });
+  });
+
+  it('a success whose last response closed without a stop reason is not a whole reply', () => {
+    expect(finish(facts({ budgetStop: true, lastStopReason: null, closedWithoutReason: true })).kind).toBe('error');
   });
 
   it('stays an error with an assistant error frame or local synthetic text', () => {

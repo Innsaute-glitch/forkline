@@ -101,7 +101,38 @@ describe('run', () => {
 
   it('starts once even when Claude Code makes several model calls', async () => {
     const f = fake([init(), start(), text('a'), start(), text('b'), ok()]);
-    expect(types(await collect(run(input(), f.fn)))).toEqual(['started', 'text', 'text', 'finished']);
+    const config = { ...goldenConfig(), outputLimit: 'continue' as const };
+    expect(types(await collect(run(input(undefined, config), f.fn)))).toEqual(['started', 'text', 'text', 'finished']);
+  });
+
+  it('ends with an error when Claude Code starts a reply again after text was sent', async () => {
+    const f = fake([init(), start(), text('First half '), start(), text('SECOND'), ok()]);
+    const events = await collect(run(input(), f.fn));
+    expect(types(events)).toEqual(['started', 'text', 'error']);
+    expect(events.at(-1)).toMatchObject({ error: { code: 'upstream', message: expect.stringContaining('broke off') } });
+  });
+
+  it('keeps a reply that was started again before any text', async () => {
+    const f = fake([init(), start(), think('hm'), start(), text('whole'), ok()]);
+    expect(types(await collect(run(input(), f.fn)))).toEqual(['started', 'reasoning', 'text', 'finished']);
+  });
+
+  describe('the thinking signal', () => {
+    const block = (type: string): Msg => ({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_start', index: 0, content_block: { type } } });
+    const reasoning = async (over: { stream?: boolean; display?: 'omitted' } = {}): Promise<string[]> => {
+      const config = { ...goldenConfig(), ...(over.display && { thinkingDisplay: over.display }) };
+      const i = input(undefined, config);
+      i.translated.params.stream = over.stream ?? true;
+      const f = fake([init(), start(), block('thinking'), think('hm'), block('thinking'), block('text'), text('a'), ok()]);
+      return (await collect(run(i, f.fn))).flatMap((e) => (e.type === 'reasoning' ? [e.text] : []));
+    };
+    it('goes out once, when the first thinking block opens', async () => {
+      expect(await reasoning()).toEqual(['\u200b', 'hm']);
+    });
+    it('stays away without streaming or with the thinking left out', async () => {
+      expect(await reasoning({ stream: false })).toEqual(['hm']);
+      expect(await reasoning({ display: 'omitted' })).toEqual(['hm']);
+    });
   });
 
   it('ignores subagent stream events', async () => {
@@ -194,6 +225,13 @@ describe('run', () => {
       const one = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 };
       const f = fake([init(), start(), text('x'), end('end_turn', 3), { ...budget('end_turn'), modelUsage: { a: one, b: one } }], exited);
       expect((await collect(run(input(), f.fn))).at(-1)).toMatchObject({ usage: { inputTokens: 2, outputTokens: 4, cacheReadTokens: 6, cacheWriteTokens: 8 } });
+    });
+
+    it('reports thinking tokens when Claude Code does, and leaves them out when it does not', async () => {
+      const one = { inputTokens: 1, outputTokens: 20, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
+      const last = async (modelUsage: Msg): Promise<unknown> => (await collect(run(input(), fake([init(), startU(), text('x'), end('end_turn', 3), { ...budget('end_turn'), modelUsage }], exited).fn))).at(-1);
+      expect(await last({ a: { ...one, thinkingTokens: 17 }, b: one })).toMatchObject({ usage: { outputTokens: 40, thinkingTokens: 17 } });
+      expect(((await last({ a: one })) as { usage: object }).usage).not.toHaveProperty('thinkingTokens');
     });
 
     it('with outputLimit "continue" the same ending is an error', async () => {

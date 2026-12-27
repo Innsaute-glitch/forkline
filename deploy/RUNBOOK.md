@@ -10,7 +10,7 @@ Layout:
 |---|---|
 | `/srv/forkline/app` | the built code (read-only to the service); `app.prev` is the build before it |
 | `/srv/forkline/work` | Claude Code's working folder. Must stay empty and outside any git folder |
-| `/srv/forkline/claude-config` | Claude Code's config folder. Forkline deletes its `projects` folder at every start; nothing else is kept there |
+| `/srv/forkline/claude-config` | Claude Code's config folder. Forkline empties its own `forkline-tmp` folder there at every start and stop; no chat is kept |
 | `/srv/forkline/home` | the service's home folder (npm cache, nothing of yours) |
 | `/etc/forkline/forkline.json` | the config (anyone may read it, only root may change it) |
 | `/etc/forkline/forkline.env` | the two secrets, root only, mode 0600 |

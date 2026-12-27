@@ -64,7 +64,7 @@ describe('client disconnect', () => {
     // The run is still gated: headers came out at `started`, before any text.
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/event-stream/);
-    expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe(translatedFixture().adjustments.join(','));
+    expect(res.headers[ADJUSTMENT_HEADER.toLowerCase()]).toBe([...translatedFixture().adjustments, 'thinking-signal-added'].sort().join(','));
     expect(state.inputs[0]!.signal.aborted).toBe(false);
     await new Promise((r) => res.once('data', r)); // the started frame
     req.destroy();

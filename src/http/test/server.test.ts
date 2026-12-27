@@ -37,6 +37,8 @@ beforeEach(() => {
 
 const adjustmentsOf = (headers: Record<string, unknown>) => headers[ADJUSTMENT_HEADER.toLowerCase()];
 const expectedAdjustments = translatedFixture().adjustments.join(',');
+/** Every streamed reply also reports the thinking signal. */
+const streamedAdjustments = [...translatedFixture().adjustments, 'thinking-signal-added'].sort();
 
 describe('auth', () => {
   it('rejects a missing, wrong or malformed key on every route with the error body', async () => {
@@ -132,7 +134,7 @@ describe('chat flow', () => {
     expect(res.statusCode).toBe(429);
     expect(res.headers['content-type']).toMatch(/application\/json/);
     expect(res.headers['retry-after']).toBe('3600');
-    expect(adjustmentsOf(res.headers)).toBe(expectedAdjustments);
+    expect(adjustmentsOf(res.headers)).toBe(streamedAdjustments.join(','));
     expect(res.json().error).toEqual({ message: 'Usage limit reached', type: 'usage-limit', code: 429 });
     expect(streamCalls.toSse).toBe(0);
     expect(requests()).toHaveLength(1);
@@ -145,13 +147,13 @@ describe('chat flow', () => {
     const res = await postChat(app, chatBody({ stream: true }));
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toMatch(/text\/event-stream/);
-    expect(adjustmentsOf(res.headers)).toBe(expectedAdjustments);
+    expect(adjustmentsOf(res.headers)).toBe(streamedAdjustments.join(','));
     expect(res.body.trim().endsWith('data: [DONE]')).toBe(true);
     const line = requests()[0]!;
     expect(line).toMatchObject({ status: 200, stream: true, routeCase: 'E', errorCode: null, route: '/v1/chat/completions' });
     expect(line.usage).toEqual({ input: expect.any(Number), output: expect.any(Number), cacheRead: expect.any(Number), cacheWrite: expect.any(Number) });
     expect(typeof line.firstByteMs).toBe('number');
-    expect(line.adjustments).toEqual(translatedFixture().adjustments);
+    expect(line.adjustments).toEqual(streamedAdjustments);
   });
 
   it('non-streaming success: 200 with the body', async () => {

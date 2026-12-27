@@ -24,6 +24,8 @@ export const ADJUSTMENT = {
   toolsNormalized: 'tools-normalized',
   toolStrictDropped: 'tool-strict-dropped',
   toolResultsNoteAdded: 'tool-results-note-added',
+  /** `THINKING_SIGNAL` is sent when the model starts to think. */
+  thinkingSignalAdded: 'thinking-signal-added',
 } as const;
 
 /** Adjustment name for a request field Forkline accepts but cannot apply. */
@@ -71,6 +73,12 @@ export const TOOLS_SYSTEM_HEADER =
  */
 export const TOOL_RESULTS_NOTE = '[End of tool results]';
 
+/**
+ * A zero-width space, sent as the first piece of reasoning when a thinking block opens. Opus 5.6 sends
+ * its thinking in one piece at the end, so without it a client shows nothing and "Thought for 0s".
+ */
+export const THINKING_SIGNAL = '\u200b';
+
 /** Claude Code cuts a tool description above this many UTF-16 units. */
 export const MAX_TOOL_DESCRIPTION = 4096;
 
@@ -108,6 +116,10 @@ export const CLAUDE_ENV = {
   tmpDir: 'CLAUDE_CODE_TMPDIR',
   /** Case E: Claude Code runs the stored, unanswered last user entry as the turn. */
   resumeInterruptedTurn: 'CLAUDE_CODE_RESUME_INTERRUPTED_TURN',
+  /** No telemetry, feature-flag or start-up side requests: they cost about 1.4 s per reply. */
+  disableNonessentialTraffic: 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+  /** No second, non-streaming request when a stream fails: Forkline could not read its reply. */
+  disableNonstreamingFallback: 'CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK',
   /** The client name Claude Code sends with each request. Unset, the SDK sets `sdk-ts`. */
   entrypoint: 'CLAUDE_CODE_ENTRYPOINT',
   /** Keeps the client's tool names as sent, without an `mcp__client__` prefix. */

@@ -6,15 +6,18 @@ Read this first if you are a new session or a new agent. It should be enough to 
 
 ## Current state
 
-Last updated 2026-12-26.
+Last updated 2026-12-27.
 
 - **Status:** v0 is finished. A real phone test through Lumiverse on Sonnet 5.5 passed (edits, regenerations, continue, stop mid-reply, reasoning display, cache reads, system prompt changes), but on engine 0.3.318, and it has not been repeated. Lumiverse and LumiAgent have not been tried since client tools and the simplification.
 - **Simplification (2026-12-22):** contract version 13, merged into `main`. Every chat takes one route and Claude Code's added text is switched off with two env variables. 378 unit tests, the 8 live tests and all 23 regression checks passed (13 models served; the 3 Fable models skipped for credits). Check 2 (Haiku quoting its own first reply) misses now and then on identical requests: that is the model. Old config files still load.
 - **Cache split (2026-12-26):** contract version 14. A system prompt whose end changes keeps its first part cached: automatically, or at the client's marker with the start flag `--manual-dynamic-cache`. Check 24 covers both. See Caching under "Things that were hard to learn".
+- **Effort and thinking tokens (2026-12-27):** contract version 15. `reasoning: { effort }`, which Lumiverse sends, sets the effort. Thinking tokens go out as `reasoning_tokens`. Checked live on Haiku.
+- **Five improvements (2026-12-27):** contract version 16: broken replies end as errors, no side traffic, a thinking signal, an immediate stop, and nothing deleted from the config folder but `forkline-tmp`. The gate, the seam tests and all 24 regression checks passed on 2026-12-27 (13 models served; the 3 Fable models need credits).
+- **Improvement research (2026-12-27):** `docs/improvements.md` has what was built, what is left, and what was dropped, with evidence.
 - **Own entrypoint label:** start flag `--own-label`, off by default. See Open items.
 - **Wave tooling:** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` is local, at the simplification merge.
 - **Client tools (2026-12-22):** merged into `main`. An agent loop over HTTP edited a made-up file on Haiku 5.5 and Sonnet 5.5. An existing config needs `"clientTools": true` added to its models by hand.
-- **Engine:** Agent SDK 0.3.354, which bundles Claude Code 2.1.354. The pin is exact. Since 0.3.346, an API refusal for another reason, such as a blocked IP address, should no longer show as `auth-failed`; not seen live, and it may matter on the VPS.
+- **Engine:** Agent SDK 0.3.354, which bundles Claude Code 2.1.354. The pin is exact. A blocked IP address (403) still arrives as `auth-failed`, but the error now shows Claude Code's own text.
 - **New models (2026-12-22):** `claude-opus-5-6` and `claude-sonnet-5-6` are in both configs. The default model is still `claude-sonnet-5-5`. A server with its own config file needs them added there.
 - **Models:** Opus 4.5 retires on 2027-01-22. Remove it from the configs then.
 - **Not done yet:** the VPS deployment. `deploy/` has never run on a real server.
@@ -65,7 +68,7 @@ If those files exist, add new findings to `plan-brief.md` as well as here. If th
 | `src/translator/` | Request to `TranslatedRequest`: system split, trailing system move, blank handling, parameters, tools and tool history (`tools.ts`), adjustments. Pure |
 | `src/transcript/` | `buildEntries` (history to transcript entries) and `buildLiveEntry` (the live message as the last entry). Pure |
 | `src/router/` | Stores the chat in a per-request in-memory store. Case E, or D and A with `firstMessage: "plain"` |
-| `src/runner/` | `run()`, query options, the server that lists the client's tools (`client-tools.ts`), env allow-list, model guard, outcome mapping, rate limits, the private temp folder (`temp-files.ts`) |
+| `src/runner/` | `run()`, the immediate stop (`stop-process.ts`), query options, the server that lists the client's tools (`client-tools.ts`), env allow-list, model guard, outcome mapping, rate limits, the private temp folder (`temp-files.ts`) |
 | `src/stream/` | SSE and JSON output, stop scanner. No I/O |
 | `src/http/` | Fastify server, bearer check, limiter, the request flow |
 | `src/constants.ts` | The only place for adjustment names, headers, env var names and the SDK version |
@@ -76,6 +79,7 @@ If those files exist, add new findings to `plan-brief.md` as well as here. If th
 | `tools/regression/` | Live checks. Run before any engine upgrade |
 | `tools/check/` | `check`, `check:scope` (probe of every layer against a baseline tag), worktree setup |
 | `deploy/` | Install script, systemd unit, VPS runbook, and `TERMUX.md` for Android |
+| `docs/improvements.md` | Research of 2026-12-27: bugs, possible gains, and what was checked and dropped |
 | `docs/task-5-store-design.md` | The dropped session store: why, and when to revisit it |
 
 Toolchain: Node 22 (`.nvmrc`), TypeScript ESM, so relative imports end in `.js`. Tests sit in a `test/` folder beside the code: `*.test.ts`, or `*.live.test.ts` for real calls. Golden tests read `fixtures/golden/`, never live config.
@@ -117,7 +121,7 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 **Runner**
 - The first event is `started` or `error`. Exactly one `finished` or `error` ends the run, except that an aborted run ends with no terminal event.
 - `started` fires on the first `message_start`, after the model guard passes.
-- `finished` fires only after the SDK iterator ends, because the last transcript entries arrive 0.8 to 0.9 s after `result`.
+- `finished` fires only after the SDK iterator ends, about 30 ms after `result`. The 0.8 s it once took was telemetry, now switched off.
 - Reply text comes **only** from `stream_event` deltas. Never read it from `assistant` or `result` messages.
 - A good result's `result` field is never used as error text. A reply saying "No conversation found" once turned into an error that way.
 - The runner never retries. A failed run leaves the user's message in the session, so a second run would send it twice. Claude Code retries API errors itself. Nothing in Forkline retries.
@@ -132,6 +136,10 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 - An assistant error frame followed by a good reply doesn't count.
 
 **Query options:** `maxBudgetUsd: 1e-9` with `outputLimit: "stop"`, `tools: []`, `skills: []`, `settingSources: []`, `mcpServers: {}`, `strictMcpConfig: true`, `verbatimPrompts: true`, `maxTurns: 1`, `permissionMode: 'dontAsk'`, `includePartialMessages: true`, and a custom system prompt with `snapshot: false`. Pass `sessionId` only for case A: the SDK rejects it with `resume` unless `forkSession` is set.
+
+**Stopping.** `src/runner/stop-process.ts` finds the run's process through Node's `child_process` diagnostics channel, by the session id in its arguments, and sends SIGTERM on an abort. If it finds nothing, the SDK's own 2 s wait is left. Don't use the SDK's `spawnClaudeCodeProcess`: the SDK then leaves out `--await-initialize`, and on case E Claude Code answers before the system prompt arrives, with its own 8 KB prompt instead (measured on 0.3.354). `buildQueryOptions` captures would not show it if `run()` adds the option. After an engine upgrade, check that a one-word Haiku prompt still costs about 100 input tokens.
+
+**A reply started again.** After an API error partway through the text, Claude Code sends the request again. `run()` ends with an error then, because the client already has the first part. During thinking or before any text the second attempt is kept.
 
 **Case E** (every chat). The router stores `buildEntries(history)`, then `buildLiveEntry` as the **last** entry, carrying `queueSkipSlashCommands: true` and `queueSkipAttachments: true` (without them `/help` is answered locally and `/init` replaced) and a current timestamp. The runner resumes that session with `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1`, which Claude Code's docs describe for this purpose, and the prompt is an input stream that yields nothing. The two `queueSkip...` fields and the entry format are not documented.
 - **Known limit** (accepted by the owner): Claude Code reads a few texts as its own markers. A live message that is only `[Request interrupted by user]`, `[Request interrupted by user for tool use]` or a `<bash-input>` block sends no request and ends in a 502, and a `<bash-stdout>` block gets "Continue from where you left off." added. The `"plain"` route sends them all as written.
@@ -178,7 +186,10 @@ Each of these took measurement. Trust them over intuition, and re-measure after 
 - Claude Code puts one cache point at the end of the system prompt, so a change anywhere in it loses all of it. The SDK's `SYSTEM_PROMPT_DYNAMIC_BOUNDARY`, as an element of its own in the `systemPrompt` array, adds a second one there with the same 1 h lifetime. The text stays the same to the byte. Measured on Haiku with 9k tokens and a changed last system text: 8,889 of 8,993 read from cache with the marker, 0 without.
 - The marker works only as an exact element of its own. Inside a longer text, or with a space or line break around it, it reaches the model as text. A second marker, or one at the very end, does nothing. Blank text after it is handled by Claude Code, and a 12-step tool loop still has 3 cache points, of the API's 4 (local captures). With tools, Haiku read 6,924 of 7,006 tokens with a changed last text.
 
-**Thinking on Opus 5.6** (one small run, 2026-12-26). `content_block_start` with a `thinking` block came at 3.3 s, then empty `thinking_delta`s and `system/thinking_tokens`, and the whole summary in one piece at 6.15 s, right before the text. Haiku 5.5 streamed its thinking bit by bit. Clients that time the thinking from the first reasoning text to the first reply text therefore show 0 s on Opus 5.6.
+- Depth matters more than change (Haiku, 9k tokens, next turn, 2 of 2): a constant note at depth 4 left 3,893 of 9,079 tokens cached, because it moves as the chat grows. A note at depth 0 left 9,042, even when its text changed every turn.
+- Changing the effort mid-chat on the same model keeps the cache (Haiku, 2 of 2).
+
+**Thinking on Opus 5.6** (one small run, 2026-12-26). `content_block_start` with a `thinking` block came at 3.3 s, then empty `thinking_delta`s and `system/thinking_tokens`, and the whole summary in one piece at 6.15 s, right before the text. Haiku 5.5 streamed its thinking bit by bit. Clients that time the thinking from the first reasoning text to the first reply text therefore showed 0 s on Opus 5.6. Since contract version 16 a zero-width space goes out when the thinking block opens (one Opus run: 1.4 s before the thinking text).
 
 **System message positions.** In the request, a system message only exists right after a user message.
 - One that follows a user message stays.
@@ -204,7 +215,7 @@ Each of these took measurement. Trust them over intuition, and re-measure after 
 
 ## Testing without spending usage
 
-To see the exact request Claude Code builds, point `ANTHROPIC_BASE_URL` at a throwaway server on `127.0.0.1` with a dummy `CLAUDE_CODE_OAUTH_TOKEN`. Record the body, return a 400, and forward nothing. `tools/regression/capture.ts` does this. Claude Code retries after a 400, so expect several identical requests. Never send the real token there. A capture isn't a real API call, so confirm anything important on Haiku afterwards.
+To see the exact request Claude Code builds, point `ANTHROPIC_BASE_URL` at a throwaway server on `127.0.0.1` with a dummy `CLAUDE_CODE_OAUTH_TOKEN`. Record the body, return a 400, and forward nothing. `tools/regression/capture.ts` does this. Claude Code retries after a 400, so expect several identical requests. Never send the real token there. Claude Code can still contact the real api.anthropic.com beside the captured request, with the dummy token. For a fully local run use a network namespace with only loopback. Error handling also differs with `ANTHROPIC_BASE_URL` set. A capture isn't a real API call, so confirm anything important on Haiku afterwards.
 
 Test with enough runs. Several conclusions here were wrong after one or two runs, and small invented notes behave differently from a client's real context.
 
