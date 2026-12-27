@@ -13,6 +13,7 @@ Last updated 2026-12-27.
 - **Cache split (2026-12-26):** contract version 14. A system prompt whose end changes keeps its first part cached: automatically, or at the client's marker with the start flag `--manual-dynamic-cache`. Check 24 covers both. See Caching under "Things that were hard to learn".
 - **Effort and thinking tokens (2026-12-27):** contract version 15. `reasoning: { effort }`, which Lumiverse sends, sets the effort. Thinking tokens go out as `reasoning_tokens`. Checked live on Haiku.
 - **Five improvements (2026-12-27):** contract version 16: broken replies end as errors, no side traffic, a thinking signal, an immediate stop, and nothing deleted from the config folder but `forkline-tmp`. The gate, the seam tests and all 24 regression checks passed on 2026-12-27 (13 models served; the 3 Fable models need credits).
+- **First change and short history cache (2026-12-27):** contract version 17. The log field `firstChange` says where a request first differs from the closest earlier one. The start flag `--short-history-cache` (off by default) caches the chat for 5 minutes instead of an hour. The gate and checks 19, 24 and 25 passed.
 - **Improvement research (2026-12-27):** `docs/improvements.md` has what was built, what is left, and what was dropped, with evidence.
 - **Own entrypoint label:** start flag `--own-label`, off by default. See Open items.
 - **Wave tooling:** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` is local, at the simplification merge.
@@ -30,7 +31,7 @@ These are decisions, not suggestions. Don't change them without asking.
 1. **Only the official, unmodified Claude Code binary talks to Anthropic.** No raw API calls, and no reading, refreshing or forwarding OAuth tokens in bridge code. The only exception is passing the token into the subprocess environment.
 2. **Never put a patched or modified Claude Code binary in this repo, and never run one under Forkline.** This is what separates the project from tools that break the terms and risk account bans. On the developer side, reading the binary to understand it and running whatever tests a bug needs are fine.
 3. **Send as-is, never silently change.** Forkline forwards what the client sent. Every change is a reported adjustment.
-4. **Cache is the client's job.** Never reshape a request to improve caching. One exception (owner, 2026-12-26): the cache split, which changes no text the model reads.
+4. **Cache is the client's job.** Never reshape a request to improve caching. Two exceptions, which change no text the model reads: the cache split (owner, 2026-12-26) and the start flag `--short-history-cache` (owner, 2026-12-27).
 5. **Rebuilding from the client's history is the core design.** There is no "flatten history into text" fallback anywhere.
 6. **Single user. Text and the client's own tools; Claude Code's own tools stay off** (changed by the owner on 2026-12-22). Never offer this to other people.
 7. **Reasoning is shown** when the model produces it.
@@ -188,6 +189,9 @@ Each of these took measurement. Trust them over intuition, and re-measure after 
 
 - Depth matters more than change (Haiku, 9k tokens, next turn, 2 of 2): a constant note at depth 4 left 3,893 of 9,079 tokens cached, because it moves as the chat grows. A note at depth 0 left 9,042, even when its text changed every turn.
 - Changing the effort mid-chat on the same model keeps the cache (Haiku, 2 of 2).
+- `CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL=5m` (undocumented) gives only the cache point in the messages a 5-minute lifetime; the system prompt keeps 1 h (captures and live on Haiku, 0.3.354). `0`, `off` and `none` change nothing, so caching of the messages alone can't be switched off this way. `--short-history-cache` sets it.
+- With system messages after the latest user message, Claude Code's cache point is on the last of them. On Haiku the chat before them is still read from cache when they all change (6 setups, notes of 20 to 3,000 tokens, with and without tools). Not tested on Opus.
+- One real evening on Opus 5.6 (2026-12-26, token counts only, 23 requests after the first): the marker split was read every time, but 22 of 23 wrote 17k to 36k tokens after it. In 12 of those the match went past the split, so something later differed. Nine look like rerolls (total within 41 tokens of the request before). The cause is unknown; `firstChange` was added to find it.
 
 **Thinking on Opus 5.6** (one small run, 2026-12-26). `content_block_start` with a `thinking` block came at 3.3 s, then empty `thinking_delta`s and `system/thinking_tokens`, and the whole summary in one piece at 6.15 s, right before the text. Haiku 5.5 streamed its thinking bit by bit. Clients that time the thinking from the first reasoning text to the first reply text therefore showed 0 s on Opus 5.6. Since contract version 16 a zero-width space goes out when the thinking block opens (one Opus run: 1.4 s before the thinking text).
 
@@ -238,7 +242,7 @@ Don't reopen these without new evidence.
 ## Open items
 
 - **VPS deployment.** The owner follows `deploy/RUNBOOK.md`. Agents never connect to the VPS. Still unverified there: `setup-token` auth, the hardened unit, and whether the injected text stays gone and the email reminder stays absent.
-- **Termux.** `deploy/TERMUX.md` covers running on Android inside `proot-distro` Ubuntu. It has never been run, so arm64, `proot` speed, the added text staying out inside `proot` and Android killing the process are all unknown. Plain Termux can't work because Claude Code has no Android build, and patching the binary to load there is ruled out by the owner's rule 2.
+- **Termux.** `deploy/TERMUX.md` covers running on Android inside `proot-distro` Ubuntu. It ran there on 2026-12-26 with chats and an agent tool loop on Opus 5.6. The rest of this entry is from before that and has not been rechecked. It had never been run, so arm64, `proot` speed, the added text staying out inside `proot` and Android killing the process are all unknown. Plain Termux can't work because Claude Code has no Android build, and patching the binary to load there is ruled out by the owner's rule 2.
 - **Planning instructions in a preset** trigger `reasoning_extraction`. The owner plans to rework theirs.
 - **Fable models** ran a rebuilt chat for the first time on 2026-11-10: one small rebuilt chat each in check 13, with correct recall, plus a local capture showing no injected text for Fable 5.2 and 5.1. Nothing longer has been tried on them, and why the credits rejection stopped is unknown.
 - **Never seen live:** a context-too-long error, a real usage-limit rejection, a refusal arriving mid-reply. The unit of `resetsAt` is assumed to be seconds.
@@ -264,7 +268,7 @@ Don't reopen these without new evidence.
 3. Run `npm run regression`. Check 14 fails if the injected text returns, check 6 if caching changes, and check 11 if the injected text grows.
 4. If check 11 changed for an understood reason, run `--record-baseline`.
 5. A new model needs `maxOutputTokens` in config, plus `foldsSystemMessages` if Claude Code folds its system messages, and `clientTools` once it is tested with tools.
-6. Config fallbacks: if check 17 fails or chats get no reply (the stored live message), set `firstMessage: "plain"`, which also turns client tools off. If check 18 fails or every request ends in an error (the budget ending), set `outputLimit: "continue"`. If check 19 fails, start without `--own-label`. If check 23 fails, chats are being left on disk. If check 24 fails, start with `--manual-dynamic-cache` and send no marker: then nothing is split. Then fix the cause.
+6. Config fallbacks: if check 17 fails or chats get no reply (the stored live message), set `firstMessage: "plain"`, which also turns client tools off. If check 18 fails or every request ends in an error (the budget ending), set `outputLimit: "continue"`. If check 19 fails, start without `--own-label`. If check 23 fails, chats are being left on disk. If check 25 fails, start without `--short-history-cache`. If check 24 fails, start with `--manual-dynamic-cache` and send no marker: then nothing is split. Then fix the cause.
 7. If check 14 fails, see "If Anthropic closes the injected-text workaround" in `docs/task-5-store-design.md`. A store is not the fix.
 
 ## Working style

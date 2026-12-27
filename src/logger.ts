@@ -11,6 +11,8 @@ export interface RequestLogFields {
   routeCase: string | null;
   /** How many leading system texts were cached on their own, or null for no split. */
   cacheSplit: number | null;
+  /** Where the request first differs from the closest one of the last hour: a place, never content. */
+  firstChange: string | null;
   status: number;
   adjustments: string[];
   durationMs: number;

@@ -84,6 +84,7 @@ export function createChatHandler(deps: ChatDeps) {
       stream: bodyRecord?.stream === true,
       routeCase: null,
       cacheSplit: null,
+      firstChange: null,
       status: 0,
       adjustments: [],
       durationMs: 0,
@@ -177,6 +178,7 @@ export function createChatHandler(deps: ChatDeps) {
       const plan = await router.route(translated);
       rec.routeCase = plan.case;
       rec.cacheSplit = plan.cacheSplit ?? null;
+      rec.firstChange = plan.firstChange ?? null;
       if (clientGone) return sendNothing();
 
       // ---- Step 4: run, and look at the first event before sending anything ----

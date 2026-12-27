@@ -1,7 +1,7 @@
 // The Claude Code subprocess environment: an allow-list. The SDK's `env` option replaces the
 // environment rather than merging it, so nothing else (no FORKLINE_*, no ANTHROPIC_*) gets through.
 import type { Config } from '../config.js';
-import { CLAUDE_ENV, OWN_ENTRYPOINT_LABEL, PASSTHROUGH_ENV } from '../constants.js';
+import { CLAUDE_ENV, OWN_ENTRYPOINT_LABEL, PASSTHROUGH_ENV, SHORT_HISTORY_TTL } from '../constants.js';
 import type { TranslatedRequest } from '../types.js';
 import { privateTempDir } from './temp-files.js';
 
@@ -33,6 +33,7 @@ export function buildSubprocessEnv(
   env[CLAUDE_ENV.disableNonessentialTraffic] = '1';
   env[CLAUDE_ENV.disableNonstreamingFallback] = '1';
   if (config.ownLabel) env[CLAUDE_ENV.entrypoint] = OWN_ENTRYPOINT_LABEL;
+  if (config.shortHistoryCache) env[CLAUDE_ENV.messagesCacheTtl] = SHORT_HISTORY_TTL;
   if (translated.tools?.length) env[CLAUDE_ENV.mcpNoPrefix] = '1';
   if (translated.params.maxOutputTokens !== null) {
     env[CLAUDE_ENV.maxOutputTokens] = String(translated.params.maxOutputTokens);

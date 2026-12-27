@@ -56,6 +56,10 @@ describe('buildSubprocessEnv', () => {
     expect(env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK).toBe('1');
     expect(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe('64000');
   });
+  it('shortens the chat\'s cache lifetime only with the start flag', () => {
+    const ttl = (shortHistoryCache: boolean) => buildSubprocessEnv({ ...goldenConfig(), shortHistoryCache }, translated(), {}).CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL;
+    expect([ttl(false), ttl(true)]).toEqual([undefined, '5m']);
+  });
   it('omits the output cap when unset and skips absent allow-list variables', () => {
     const t = translated();
     t.params.maxOutputTokens = null;

@@ -141,6 +141,8 @@ export interface RoutePlan {
   sessionStore: SessionStore;
   /** How many leading system texts to cache on their own. Absent: the system prompt is not split. */
   cacheSplit?: number;
+  /** For the log: where this request first differs from an earlier one (src/router/first-change.ts). */
+  firstChange?: string | null;
 }
 
 export interface Router {

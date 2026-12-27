@@ -19,16 +19,21 @@ describe('config', () => {
 
   it('leaves the own entrypoint label off; only --own-label turns it on, and unknown arguments stop startup (EL-1)', () => {
     expect(goldenConfig().ownLabel).toBe(false);
-    expect(parseStartArgs([])).toEqual({ ownLabel: false, manualDynamicCache: false });
-    expect(parseStartArgs(['--own-label'])).toEqual({ ownLabel: true, manualDynamicCache: false });
+    expect(parseStartArgs([])).toEqual({ ownLabel: false, manualDynamicCache: false, shortHistoryCache: false });
+    expect(parseStartArgs(['--own-label'])).toEqual({ ownLabel: true, manualDynamicCache: false, shortHistoryCache: false });
     expect(() => parseStartArgs(['--own-lable'])).toThrow(ConfigError);
     expect(() => parseStartArgs(['--own-label', 'extra'])).toThrow(/Unknown start argument: extra/);
   });
 
   it('splits the cache automatically unless --manual-dynamic-cache is given, with or without the other flag', () => {
     expect(goldenConfig().manualDynamicCache).toBe(false);
-    expect(parseStartArgs(['--manual-dynamic-cache'])).toEqual({ ownLabel: false, manualDynamicCache: true });
-    expect(parseStartArgs(['--manual-dynamic-cache', '--own-label'])).toEqual({ ownLabel: true, manualDynamicCache: true });
+    expect(parseStartArgs(['--manual-dynamic-cache'])).toEqual({ ownLabel: false, manualDynamicCache: true, shortHistoryCache: false });
+    expect(parseStartArgs(['--manual-dynamic-cache', '--own-label'])).toEqual({ ownLabel: true, manualDynamicCache: true, shortHistoryCache: false });
+  });
+
+  it('keeps the chat cached for an hour unless --short-history-cache is given', () => {
+    expect(goldenConfig().shortHistoryCache).toBe(false);
+    expect(parseStartArgs(['--short-history-cache'])).toEqual({ ownLabel: false, manualDynamicCache: false, shortHistoryCache: true });
   });
 
   it('still loads a config file with the settings that are no longer used', () => {

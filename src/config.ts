@@ -109,6 +109,8 @@ export interface StartOptions {
   ownLabel: boolean;
   /** Split the system prompt for caching at the client's marker instead of automatically. */
   manualDynamicCache: boolean;
+  /** Keep the chat in the cache for 5 minutes instead of an hour. The system prompt keeps its hour. */
+  shortHistoryCache: boolean;
 }
 
 export type Config = FileConfig & StartOptions & { secrets: Secrets };
@@ -148,6 +150,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv, baseDir = proc
     secrets: { apiKey, claudeToken },
     ownLabel: false,
     manualDynamicCache: false,
+    shortHistoryCache: false,
   };
 }
 
@@ -161,6 +164,7 @@ export function parseStartArgs(argv: readonly string[]): StartOptions {
   return {
     ownLabel: argv.includes(START_FLAGS.ownLabel),
     manualDynamicCache: argv.includes(START_FLAGS.manualDynamicCache),
+    shortHistoryCache: argv.includes(START_FLAGS.shortHistoryCache),
   };
 }
 

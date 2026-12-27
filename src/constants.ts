@@ -120,6 +120,8 @@ export const CLAUDE_ENV = {
   disableNonessentialTraffic: 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
   /** No second, non-streaming request when a stream fails: Forkline could not read its reply. */
   disableNonstreamingFallback: 'CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK',
+  /** Lifetime of the cache point in the messages alone. Not in Claude Code's docs: check 25 guards it. */
+  messagesCacheTtl: 'CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL',
   /** The client name Claude Code sends with each request. Unset, the SDK sets `sdk-ts`. */
   entrypoint: 'CLAUDE_CODE_ENTRYPOINT',
   /** Keeps the client's tool names as sent, without an `mcp__client__` prefix. */
@@ -129,10 +131,14 @@ export const CLAUDE_ENV = {
 /** Forkline's own entrypoint label, sent only when started with `START_FLAGS.ownLabel`. */
 export const OWN_ENTRYPOINT_LABEL = 'forkline';
 
+/** The chat's cache lifetime with `START_FLAGS.shortHistoryCache`: a write costs 1.25 times the input price instead of 2. */
+export const SHORT_HISTORY_TTL = '5m';
+
 /** Command-line flags `main.ts` accepts. Any other argument stops startup. */
 export const START_FLAGS = {
   ownLabel: '--own-label',
   manualDynamicCache: '--manual-dynamic-cache',
+  shortHistoryCache: '--short-history-cache',
 } as const;
 
 /**

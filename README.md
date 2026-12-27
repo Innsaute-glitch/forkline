@@ -186,6 +186,7 @@ Pass them after `--`; they can be combined. Forkline refuses to start on any arg
 |---|---|
 | `--own-label` | Names Forkline as the client on each request. See below |
 | `--manual-dynamic-cache` | Splits the system prompt for caching at your own marker instead of automatically. See [Cache split](#cache-split) |
+| `--short-history-cache` | Keeps the chat in the cache for 5 minutes instead of an hour. See [Short history cache](#short-history-cache) |
 
 #### Own label
 
@@ -269,6 +270,23 @@ Claude Code normally caches the system prompt as one piece, so a change near its
 - **By hand, with `--manual-dynamic-cache`.** Send a system message that holds only `__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__`, after the constant part, with the changing part right after it and before the first message of the chat. It works from the first request. Without a marker nothing is split. A marker that has no effect, because it stands elsewhere or the flag is missing, is left out and reported as `cache-marker-ignored`.
 
 The split falls between system messages, never inside one, so a client that joins its whole system prompt into one message gets none. The chat itself comes after the system prompt, so it is still written again whenever the changing part changes. For the automatic split Forkline keeps hashes of system messages in memory, never the text, and forgets them after an hour or a restart. The `cacheSplit` field of each `request` log line has the number of system messages before the split, Forkline's own header included, or `null`.
+
+### Short history cache
+
+A cached hour costs 2 times the input price to write, and a cached 5 minutes 1.25 times. If most requests rewrite the chat anyway, for example because entries before it keep changing, `--short-history-cache` makes that cheaper. Only the chat gets the 5 minutes; the system prompt keeps its hour, and the text sent is the same. Each use within 5 minutes renews it. If you usually take longer than 5 minutes between requests and the chat does stay cached, leave it off. The Claude Code variable behind it isn't documented; if an update drops it, the hour comes back.
+
+### Finding what breaks the cache
+
+The `firstChange` field of each `request` log line says where a request first differs from the closest one of the last hour. Everything after that place is written to the cache again. It holds a position, never text:
+
+| Value | Meaning |
+|---|---|
+| `none` | The same request again |
+| `system 19/24` | The 19th of 24 system messages, Forkline's own header included |
+| `message 37/41 (user)` | The 37th message of the chat. On a normal next turn this is near the end |
+| `note 1/2 after the latest message` | A system message after your latest message |
+| `end` | The same as an earlier request, which went on longer |
+| `null` | Nothing close enough in the last hour, or a different model or tool list |
 
 ## Deployment
 
