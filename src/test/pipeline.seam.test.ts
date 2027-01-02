@@ -190,7 +190,7 @@ describe('an agent step that ends on tool results, through every layer', () => {
           const entries = (await plan.sessionStore.load({ projectKey: '', sessionId: plan.sessionId }))!;
           contents.push((entries[1]?.message as { content: unknown } | undefined)?.content);
           yield { type: 'started', sessionId: 's', model: 'claude-haiku-5-5' };
-          plan.onToolReply!([{ type: 'thinking', thinking: 'Plan', signature: 'SIG' }, { type: 'tool_use', id: 'c1', name: 'read', json: '' }]);
+          plan.onReply!([{ type: 'thinking', thinking: 'Plan', signature: 'SIG' }, { type: 'tool_use', id: 'c1', name: 'read', json: '' }]);
           yield { type: 'tool-call', index: 0, id: 'c1', name: 'read' };
           yield { type: 'finished', sessionId: 's', finishReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } };
         })(),

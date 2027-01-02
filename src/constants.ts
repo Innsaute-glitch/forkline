@@ -141,6 +141,7 @@ export const START_FLAGS = {
   ownLabel: '--own-label',
   manualDynamicCache: '--manual-dynamic-cache',
   shortHistoryCache: '--short-history-cache',
+  keepAllThinking: '--keep-all-thinking',
 } as const;
 
 /**

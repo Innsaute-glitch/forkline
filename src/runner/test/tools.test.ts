@@ -25,7 +25,7 @@ const stop = (index: number) => ev({ type: 'content_block_stop', index });
 const end = (stop_reason: string | null) => ev({ type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 9 } });
 const budget: Msg = { type: 'result', subtype: 'error_max_budget_usd', is_error: true, stop_reason: null, errors: ['Reached maximum budget'], usage: {}, modelUsage: { [MODEL]: { inputTokens: 2, outputTokens: 9, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } };
 
-async function events(script: Msg[], t = translated(), onToolReply?: RoutePlan['onToolReply']): Promise<{ events: RunEvent[]; read: number }> {
+async function events(script: Msg[], t = translated(), onReply?: RoutePlan['onReply']): Promise<{ events: RunEvent[]; read: number }> {
   let read = 0;
   const queryFn = () => {
     const generator = (async function* () {
@@ -37,7 +37,7 @@ async function events(script: Msg[], t = translated(), onToolReply?: RoutePlan['
     return Object.assign(generator, { close: () => {} }) as unknown as Query;
   };
   const signal = new AbortController().signal;
-  return { events: await collect(run({ translated: t, plan: { ...plan, onToolReply }, config: toolsConfig(), signal }, queryFn)), read };
+  return { events: await collect(run({ translated: t, plan: { ...plan, onReply }, config: toolsConfig(), signal }, queryFn)), read };
 }
 
 describe('tool calls in the run loop', () => {
@@ -81,6 +81,8 @@ describe('tool calls in the run loop', () => {
     expect(JSON.stringify(got)).not.toContain('SIG');
     await events([...script, end('max_tokens'), close, budget], translated(), (blocks) => replies.push(blocks));
     expect(replies).toHaveLength(1);
+    await events([init(['read', 'roll']), start, ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }), text('Done.'), stop(0), end('end_turn'), close, budget], translated(), (blocks) => replies.push(blocks));
+    expect(replies[1]).toEqual([{ type: 'text', text: 'Done.' }]);
   });
 
   it('a cut inside a call is length, although a second delta has no reason', async () => {

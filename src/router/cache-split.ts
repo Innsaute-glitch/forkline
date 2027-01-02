@@ -26,12 +26,20 @@ const sharedLength = (a: readonly string[], b: readonly string[]): number => {
   return length;
 };
 
-/** Returns, per request, how many leading system texts to cache on their own, or undefined for no split. */
-export function createCacheSplitter(now: () => number = Date.now): (translated: TranslatedRequest) => number | undefined {
+/** A split, or none, that is already settled. */
+export interface Split {
+  at: number | undefined;
+}
+
+/**
+ * Returns, per request, how many leading system texts to cache on their own, or undefined for no split.
+ * `settled` is used as it is, and remembered like any other.
+ */
+export function createCacheSplitter(now: () => number = Date.now): (translated: TranslatedRequest, settled?: Split) => number | undefined {
   /** Oldest first, each different list of texts once. */
   let requests: Sent[] = [];
 
-  return ({ claudeModel, systemPrompt }) => {
+  return ({ claudeModel, systemPrompt }, settled) => {
     // The cache is per model, so the model is part of the first hash.
     const hashes = systemPrompt.map((text, index) => hash(index === 0 ? [claudeModel, text] : text));
     const sentAt = now();
@@ -63,7 +71,7 @@ export function createCacheSplitter(now: () => number = Date.now): (translated: 
       return length > cached && others * (size(length) - size(cached)) >= size(length);
     });
     // The same texts again go out exactly as before: all of them are in the cache that way.
-    const split = same ? same.split : Math.max(cached, ...longer) || undefined;
+    const split = settled ? settled.at : same ? same.split : Math.max(cached, ...longer) || undefined;
 
     requests = requests.filter((sent) => sent !== same);
     requests.push({ hashes, split, sentAt });

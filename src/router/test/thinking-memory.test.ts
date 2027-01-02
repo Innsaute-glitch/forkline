@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toolsConfig } from '../../test/helpers.js';
 import { translate } from '../../translator/index.js';
 import type { ChatRequest, OpenAIMessage, ReplyBlock, TranslatedRequest } from '../../types.js';
@@ -30,14 +30,14 @@ const THREE = [...TWO, call('c3'), result('c3')];
 
 /** A memory that has seen the steps of one chat, each with thinking. */
 function seen(now?: () => number, maxSize?: number) {
-  const recall = createThinkingMemory(now, maxSize);
-  recall(req(START), undefined).remember([think('1'), use('c1')]);
-  recall(req(ONE), undefined).remember([think('2'), use('c2')]);
-  recall(req(TWO), undefined).remember([think('3'), use('c3')]);
+  const recall = createThinkingMemory({ now, maxSize });
+  recall(req(START)).remember([think('1'), use('c1')], undefined);
+  recall(req(ONE)).remember([think('2'), use('c2')], undefined);
+  recall(req(TWO)).remember([think('3'), use('c3')], undefined);
   return recall;
 }
-const signatures = (recall: ReturnType<typeof createThinkingMemory>, t: TranslatedRequest, split?: number): string[] =>
-  [...recall(t, split).thinking.values()].flatMap((blocks) => blocks.flatMap((block) => (block.type === 'thinking' ? [block.thinking] : [])));
+const signatures = (recall: ReturnType<typeof createThinkingMemory>, t: TranslatedRequest, onlySplit?: { at: number }): string[] =>
+  [...recall(t, onlySplit).thinking.values()].flatMap((blocks) => blocks.flatMap((block) => (block.type === 'thinking' ? [block.thinking] : [])));
 
 describe('thinking memory', () => {
   it('gives every step its thinking back, and keeps it on later turns', () => {
@@ -59,20 +59,32 @@ describe('thinking memory', () => {
     expect(signatures(seen(), req(THREE, extra))).toEqual([]);
   });
 
-  it('leaves it out when the system prompt is split elsewhere, which changes its blocks', () => {
-    expect(signatures(seen(), req(THREE), 1)).toEqual([]);
+  it('names the split the thinking was made with, and leaves it out when another one is fixed', () => {
+    const recall = createThinkingMemory();
+    recall(req(START)).remember([think('1'), use('c1')], 1);
+    expect(recall(req(ONE)).split).toEqual({ at: 1 });
+    expect(signatures(recall, req(ONE), { at: 1 })).toEqual(['1']);
+    expect(signatures(recall, req(ONE), { at: 2 })).toEqual([]);
+    expect(recall(req(START))).not.toHaveProperty('split');
+  });
+
+  it('never mixes thinking made with different splits', () => {
+    const recall = createThinkingMemory();
+    recall(req(START)).remember([think('1'), use('c1')], 1);
+    recall(req(ONE)).remember([think('2'), use('c2')], undefined);
+    expect(signatures(recall, req(TWO))).toEqual(['2']);
   });
 
   it('leaves it out when a note moves along with the latest message', () => {
     const recall = createThinkingMemory();
-    recall(req([...START, system('note')]), undefined).remember([think('1'), use('c1')]);
+    recall(req([...START, system('note')])).remember([think('1'), use('c1')], undefined);
     expect(signatures(recall, req([...ONE, system('note')]))).toEqual([]);
     expect(signatures(recall, req([...START, system('note'), ...ONE.slice(1)]))).toEqual(['1']);
   });
 
   it('never leaves a gap: thinking made without the earlier blocks goes back without them', () => {
     const recall = seen();
-    recall(req(THREE, { reasoning_effort: 'low' }), undefined).remember([think('low'), use('c4')]);
+    recall(req(THREE, { reasoning_effort: 'low' })).remember([think('low'), use('c4')], undefined);
     // Only 4 fits a low-effort request. Back at the first effort, 1 to 3 fit and 4 does not.
     const four = [...THREE, call('c4'), result('c4')];
     expect(signatures(recall, req(four, { reasoning_effort: 'low' }))).toEqual(['low']);
@@ -81,20 +93,20 @@ describe('thinking memory', () => {
 
   it('drops older blocks when a newer one was made without them', () => {
     let time = 0;
-    const recall = createThinkingMemory(() => time);
-    recall(req(START), undefined).remember([think('1'), use('c1')]);
+    const recall = createThinkingMemory({ now: () => time });
+    recall(req(START)).remember([think('1'), use('c1')], undefined);
     // A reply made while 1 was not known: as after a restart.
-    const other = createThinkingMemory(() => time);
-    other(req(ONE), undefined).remember([think('2'), use('c2')]);
+    const other = createThinkingMemory({ now: () => time });
+    other(req(ONE)).remember([think('2'), use('c2')], undefined);
     expect(signatures(other, req(TWO))).toEqual(['2']);
-    other(req(START), undefined).remember([think('1'), use('c1')]);
+    other(req(START)).remember([think('1'), use('c1')], undefined);
     expect(signatures(other, req(TWO))).toEqual(['2']);
   });
 
   it('needs the reply as the model gave it, apart from trimmed text', () => {
     const recall = createThinkingMemory();
-    recall(req(START), undefined).remember([think('1'), { type: 'text', text: 'Looking.\n\n' }, use('c1')]);
-    const after = (message: OpenAIMessage) => recall(req([...START, message, result('c1')]), undefined).thinking;
+    recall(req(START)).remember([think('1'), { type: 'text', text: 'Looking.\n\n' }, use('c1')], undefined);
+    const after = (message: OpenAIMessage) => recall(req([...START, message, result('c1')])).thinking;
     expect([...after(call('c1', 'Looking.')).values()]).toEqual([[think('1'), { type: 'text', text: 'Looking.' }, use('c1')]]);
     expect([...after(call('c1', 'Looking.\n\n')).values()][0]![1]).toEqual({ type: 'text', text: 'Looking.\n\n' });
     expect(after(call('c1', 'Something else.')).size).toBe(0);
@@ -104,15 +116,21 @@ describe('thinking memory', () => {
   it('keeps thinking between text only when the text is exactly the same', () => {
     const recall = createThinkingMemory();
     const blocks: ReplyBlock[] = [think('1'), { type: 'text', text: 'One. ' }, think('2'), use('c1')];
-    recall(req(START), undefined).remember(blocks);
-    expect([...recall(req([...START, call('c1', 'One. '), result('c1')]), undefined).thinking.values()]).toEqual([blocks]);
-    expect(recall(req([...START, call('c1', 'One.'), result('c1')]), undefined).thinking.size).toBe(0);
+    recall(req(START)).remember(blocks, undefined);
+    expect([...recall(req([...START, call('c1', 'One. '), result('c1')])).thinking.values()]).toEqual([blocks]);
+    expect(recall(req([...START, call('c1', 'One.'), result('c1')])).thinking.size).toBe(0);
+  });
+
+  it('leaves it out, without an error, when the model wrote arguments that are not JSON', () => {
+    const recall = createThinkingMemory();
+    recall(req(START)).remember([think('1'), use('c1', '{"name": a')], undefined);
+    expect(signatures(recall, req(ONE))).toEqual([]);
   });
 
   it('remembers nothing for a reply without thinking or without a call', () => {
     const recall = createThinkingMemory();
-    recall(req(START), undefined).remember([use('c1')]);
-    recall(req(START), undefined).remember([think('1'), { type: 'text', text: 'Hi.' }]);
+    recall(req(START)).remember([use('c1')], undefined);
+    recall(req(START)).remember([think('1'), { type: 'text', text: 'Hi.' }], undefined);
     expect(signatures(recall, req(ONE))).toEqual([]);
   });
 
@@ -130,10 +148,81 @@ describe('thinking memory', () => {
   });
 });
 
+describe('with allReplies', () => {
+  const plan: ReplyBlock[] = [think('plan'), { type: 'text', text: 'Here is the plan. Shall I start?\n' }];
+  const told = (content = 'Here is the plan. Shall I start?') => [...START, { role: 'assistant', content }, user('Go.')];
+  const planned = (allReplies = true, extra: Partial<ChatRequest> = {}) => {
+    const recall = createThinkingMemory({ allReplies });
+    recall(req(START, extra)).remember(plan, undefined);
+    return recall;
+  };
+
+  it('gives a plain reply its thinking back, and the steps after it theirs', () => {
+    const recall = planned();
+    expect(signatures(recall, req(told()))).toEqual(['plan']);
+    recall(req(told())).remember([think('1'), use('c1')], undefined);
+    expect(signatures(recall, req([...told(), call('c1'), result('c1')]))).toEqual(['plan', '1']);
+  });
+
+  it('is off by default, and in a chat without tools', () => {
+    expect(signatures(planned(false), req(told()))).toEqual([]);
+    const bare = { tools: undefined };
+    expect(signatures(planned(true, bare), req(told(), bare))).toEqual([]);
+  });
+
+  it('leaves it out after an edit of the reply or of what came before', () => {
+    expect(signatures(planned(), req(told('Here is another plan.')))).toEqual([]);
+    expect(signatures(planned(), req([user('Find that.'), ...told().slice(1)]))).toEqual([]);
+  });
+
+  it('tells regenerated replies to the same message apart', () => {
+    const recall = planned();
+    recall(req(START)).remember([think('second'), { type: 'text', text: 'Second plan.' }], undefined);
+    expect(signatures(recall, req(told()))).toEqual(['plan']);
+    expect(signatures(recall, req(told('Second plan.')))).toEqual(['second']);
+  });
+
+  it('keeps a chat intact when another one gets the same reply in the same place', () => {
+    const recall = planned();
+    recall(req(told())).remember([think('1'), use('c1')], undefined);
+    recall(req(START)).remember([think('other chat'), plan[1]!], undefined);
+    expect(signatures(recall, req([...told(), call('c1'), result('c1')]))).toEqual(['plan', '1']);
+  });
+
+  it('counts the same reply in another chat as a use', () => {
+    let time = 0;
+    const recall = createThinkingMemory({ allReplies: true, now: () => time });
+    recall(req(START)).remember(plan, undefined);
+    time = 23 * 3_600_000;
+    recall(req(START)).remember([think('other chat'), plan[1]!], undefined);
+    time += 2 * 3_600_000;
+    expect(signatures(recall, req(told()))).toEqual(['plan']);
+  });
+
+  it('never puts a step behind other thinking than it was made with', () => {
+    const recall = planned();
+    const ready = [...told(), { role: 'assistant', content: 'Ready.' }, user('Go on.')];
+    const readyReply = (text: string): ReplyBlock[] => [think(text), { type: 'text', text: 'Ready.' }];
+    recall(req(told())).remember(readyReply('ready'), undefined);
+    recall(req(ready)).remember([think('1'), use('c1')], undefined);
+    const after = req([...ready, call('c1'), result('c1')]);
+    expect(signatures(recall, after)).toEqual(['plan', 'ready', '1']);
+    // The same reply in the same place, made without the plan's thinking (no kept reply has split 9).
+    recall(req(told()), { at: 9 }).remember(readyReply('other'), undefined);
+    expect(signatures(recall, after)).toEqual(['1']);
+  });
+
+  it('remembers nothing for a reply with no text and no call', () => {
+    const recall = createThinkingMemory({ allReplies: true });
+    recall(req(START)).remember([think('1')], undefined);
+    expect(signatures(recall, req(told()))).toEqual([]);
+  });
+});
+
 describe('the router', () => {
   it('stores the blocks in front of the call, with the note after every earlier result', async () => {
     const router = createRouter(toolsConfig());
-    (await router.route(req(START))).onToolReply!([think('1'), { type: 'redacted_thinking', data: 'x' }, use('c1')]);
+    (await router.route(req(START))).onReply!([think('1'), { type: 'redacted_thinking', data: 'x' }, use('c1')]);
     const plan = await router.route(req(TWO));
     expect(plan.thinkingRestored).toBe(1);
     const entries = (await plan.sessionStore.load({ projectKey: '', sessionId: plan.sessionId }))!;
@@ -141,5 +230,37 @@ describe('the router', () => {
     expect(contents[1]).toEqual([think('1'), { type: 'redacted_thinking', data: 'x' }, { type: 'tool_use', id: 'c1', name: 'read', input: { name: 'a' } }]);
     expect(contents[3]).toBe('[End of tool results]');
     expect(contents[4]).toEqual([{ type: 'tool_use', id: 'c2', name: 'read', input: { name: 'a' } }]);
+  });
+
+  describe('with a split system prompt', () => {
+    afterEach(() => void vi.useRealTimers());
+    const HOUR = 3_600_000;
+    const rules = system('Rules. '.repeat(200));
+    const chat = (note: string, messages: OpenAIMessage[]) => req([rules, system(note), ...messages]);
+    /** A router that has split the prompt for a chat's first step, and has its thinking. */
+    async function started() {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const router = createRouter(toolsConfig());
+      await router.route(chat('other', START));
+      const plan = await router.route(chat('note', START));
+      expect(plan.cacheSplit).toBe(3);
+      plan.onReply!([think('1'), use('c1')]);
+      return router;
+    }
+
+    it('keeps the split the thinking was made with, after a pause and with another chat in between', async () => {
+      const router = await started();
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      expect((await router.route(chat('note', [user('Another chat.')]))).cacheSplit).toBeUndefined();
+      expect(await router.route(chat('note', ONE))).toMatchObject({ cacheSplit: 3, thinkingRestored: 1 });
+    });
+
+    it('picks a new split after a pause when there is no thinking to keep', async () => {
+      const router = await started();
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      const edited = await router.route(chat('note', [user('Find that.'), ...ONE.slice(1)]));
+      expect(edited.cacheSplit).toBeUndefined();
+      expect(edited.thinkingRestored).toBe(0);
+    });
   });
 });

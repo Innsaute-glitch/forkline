@@ -18,12 +18,15 @@ const PROJECT_KEY = '';
 export function createRouter(config: Config): Router {
   const findSplit = createCacheSplitter();
   const findChange = createChangeFinder();
-  const recall = createThinkingMemory();
+  const recall = createThinkingMemory({ allReplies: config.keepAllThinking });
   return {
     async route(translated: TranslatedRequest): Promise<RoutePlan> {
       const sessionId = randomUUID();
       const sessionStore = new MemorySessionStore();
-      const cacheSplit = config.manualDynamicCache ? translated.markedSplit : findSplit(translated);
+      // Thinking is signed for the system prompt as it was split then, so that split comes first.
+      const marked = config.manualDynamicCache ? { at: translated.markedSplit } : undefined;
+      const { thinking, split, remember } = recall(translated, marked);
+      const cacheSplit = marked ? marked.at : findSplit(translated, split);
       const remembered = { ...(cacheSplit === undefined ? {} : { cacheSplit }), firstChange: findChange(translated) };
       const plain = config.firstMessage === 'plain';
       if (plain && translated.history.length === 0) return { case: 'A', sessionId, sessionStore, ...remembered };
@@ -33,11 +36,10 @@ export function createRouter(config: Config): Router {
         newUuid: randomUUID,
         now: () => new Date().toISOString(),
       };
-      const { thinking, remember } = recall(translated, cacheSplit);
       const entries = buildEntries(translated.history, ctx, thinking);
       if (!plain) entries.push(buildLiveEntry(entries.at(-1)?.uuid ?? null, translated.livePrompt, ctx));
       await sessionStore.append({ projectKey: PROJECT_KEY, sessionId }, entries);
-      return { case: plain ? 'D' : 'E', sessionId, sessionStore, ...remembered, thinkingRestored: thinking.size, onToolReply: remember };
+      return { case: plain ? 'D' : 'E', sessionId, sessionStore, ...remembered, thinkingRestored: thinking.size, onReply: (blocks) => remember(blocks, cacheSplit) };
     },
   };
 }

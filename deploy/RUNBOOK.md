@@ -158,7 +158,7 @@ add
 ExecStart=
 ExecStart=/opt/forkline-node/bin/node /srv/forkline/app/dist/main.js --own-label
 ```
-then `sudo systemctl restart forkline`. The log then shows `own entrypoint label on` at startup. The other start flags, `--manual-dynamic-cache` and `--short-history-cache`, go on the same line. The empty `ExecStart=` line is needed: it clears the unit's own line first. If a later unit changes its `ExecStart`, copy the new line into the drop-in. To turn it off, delete those three lines with `sudo systemctl edit forkline` and restart. If you also added the step 11 lines, they share the same drop-in file; keep them.
+then `sudo systemctl restart forkline`. The log then shows `own entrypoint label on` at startup. The other start flags, `--manual-dynamic-cache`, `--short-history-cache` and `--keep-all-thinking`, go on the same line. The empty `ExecStart=` line is needed: it clears the unit's own line first. If a later unit changes its `ExecStart`, copy the new line into the drop-in. To turn it off, delete those three lines with `sudo systemctl edit forkline` and restart. If you also added the step 11 lines, they share the same drop-in file; keep them.
 
 With the label on, Claude Code makes two empty folders per request in `/srv/forkline/claude-config/forkline-tmp`. Forkline removes them when it starts or stops.
 

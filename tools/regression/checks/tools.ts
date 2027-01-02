@@ -1,8 +1,9 @@
-// Checks 20 to 22 and 26: the client's tools. The client runs them; Claude Code only passes the call on.
+// Checks 20 to 22, 26 and 27: the client's tools. The client runs them; Claude Code only passes the call on.
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { TOOL_RESULTS_NOTE } from '../../../src/constants.js';
 import { run, type QueryFn } from '../../../src/runner/index.js';
 import type { OpenAIMessage, Router, RunEvent, TokenUsage, TranslatedRequest } from '../../../src/types.js';
+import type { Config } from '../../../src/config.js';
 import { captureRequest, type CapturedBody } from '../capture.js';
 import { assert, type Ctx, expected, HAIKU, quote, routerFor, Skip, StopSuite, system, translateChat, user } from '../harness.js';
 import type { Check } from './types.js';
@@ -178,6 +179,40 @@ const signedPart = (body: CapturedBody, messages: number): string =>
     (key, value: unknown) => (key === 'cache_control' ? undefined : value),
   );
 
+/**
+ * Live. Claude Code quietly drops thinking that the API refuses, so a good reply proves nothing: the
+ * prompt has to be larger than the same one without the thinking. `next` returns null for a reply that
+ * does not lead to the case being measured.
+ */
+async function measure(ctx: Ctx, config: Config, question: string, next: (first: Step, model: string) => OpenAIMessage[] | null): Promise<string[]> {
+  const notes: string[] = [];
+  const size = ({ usage }: Step): number => (usage ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : 0);
+  for (const model of [HAIKU, ...THINKERS]) {
+    if (!config.models.some((entry) => entry.claudeModel === model && entry.clientTools)) continue;
+    const messages = [HELPER, user(question)];
+    const options = { model, effort: 'high', extra: { tools: [READ] } };
+    const router = routerFor(ctx, config);
+    const first = await step(ctx, translateChat(ctx, messages, options), router);
+    const reply = next(first, model);
+    if (!reply) {
+      ctx.note(`${model}: not the kind of reply this check needs, nothing to measure`);
+      continue;
+    }
+    const thought = first.usage?.thinkingTokens ?? 0;
+    // The two prompts differ in the thinking alone, so a few tokens are enough to tell.
+    if (thought < 10) {
+      ctx.note(`${model}: only ${thought} thinking tokens, nothing to measure`);
+      continue;
+    }
+    const t = translateChat(ctx, [...messages, ...reply], options);
+    const extra = size(await step(ctx, t, expected(ctx, router, routerFor(ctx)))) - size(await step(ctx, t));
+    assert(extra > thought / 2, `${model}: ${thought} tokens of thinking, but the prompt grew by ${extra}: the API did not take it`);
+    notes.push(`${model}: ${thought} thinking tokens, prompt ${extra} larger`);
+    ctx.note(notes.at(-1)!);
+  }
+  return notes;
+}
+
 export const check26: Check = {
   id: '26',
   title: 'thinking goes back with the tool results, and the API takes it',
@@ -200,34 +235,32 @@ export const check26: Check = {
         assert(JSON.stringify(Array.isArray(blocks) ? blocks[0] : null) === JSON.stringify(thinking), `the thinking did not arrive: ${quote(JSON.stringify(blocks), 300)}`);
       }
       previous = body;
-      plan.onToolReply!([thinking, { type: 'tool_use', id, name: 'read_file', json: '{"name":"a.txt"}' }]);
+      plan.onReply!([thinking, { type: 'tool_use', id, name: 'read_file', json: '{"name":"a.txt"}' }]);
       chat.push(callMessage([{ id, name: 'read_file', args: '{"name":"a.txt"}' }]), resultMessage(id, 'RESULT'));
     }
 
-    // Live. Claude Code quietly drops thinking that the API refuses, so a good reply proves nothing: the
-    // prompt has to be larger than the same one without the thinking.
-    const notes: string[] = [];
-    for (const model of [HAIKU, ...THINKERS]) {
-      if (!ctx.config.models.some((entry) => entry.claudeModel === model && entry.clientTools)) continue;
-      const messages = [HELPER, user(PUZZLE)];
-      const options = { model, effort: 'high', extra: { tools: [READ] } };
-      const router = routerFor(ctx);
-      const first = await step(ctx, translateChat(ctx, messages, options), router);
+    const notes = await measure(ctx, ctx.config, PUZZLE, (first, model) => {
       assert(first.calls[0], `${model} made no call: ${quote(first.text)}`);
-      const thought = first.usage?.thinkingTokens ?? 0;
-      if (thought < 50) {
-        ctx.note(`${model}: only ${thought} thinking tokens, nothing to measure`);
-        continue;
-      }
-      messages.push(callMessage(first.calls, first.text), ...first.calls.map((c) => resultMessage(c.id, 'The kettle is copper.')));
-      const next = translateChat(ctx, messages, options);
-      const size = ({ usage }: Step): number => (usage ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : 0);
-      const extra = size(await step(ctx, next, expected(ctx, router, routerFor(ctx)))) - size(await step(ctx, next));
-      assert(extra > thought / 2, `${model}: ${thought} tokens of thinking, but the prompt grew by ${extra}: the API did not take it`);
-      notes.push(`${model}: ${thought} thinking tokens, prompt ${extra} larger`);
-      ctx.note(notes.at(-1)!);
-    }
+      return [callMessage(first.calls, first.text), ...first.calls.map((c) => resultMessage(c.id, 'The kettle is copper.'))];
+    });
     if (notes.length === 0) throw new Skip('no model thought enough to measure');
+    return notes.join('; ');
+  },
+};
+
+export const check27: Check = {
+  id: '27',
+  title: 'with --keep-all-thinking, the thinking of a plain reply goes back too',
+  cost: `Haiku, ${THINKERS.join(' and ')}, 3 calls each`,
+  async run(ctx) {
+    needsTools(ctx);
+    const question = `${PUZZLE} Do not read anything yet: say which file it is, and ask me if you may start.`;
+    const notes = await measure(ctx, { ...ctx.config, keepAllThinking: true }, question, (first) => {
+      // A model that reads the file at once says nothing about the flag.
+      if (first.calls.length > 0 || first.text.trim() === '') return null;
+      return [{ role: 'assistant', content: first.text }, user('Yes, go on.')];
+    });
+    if (notes.length === 0) throw new Skip('no model gave a reply to measure');
     return notes.join('; ');
   },
 };

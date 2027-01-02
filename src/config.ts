@@ -111,6 +111,8 @@ export interface StartOptions {
   manualDynamicCache: boolean;
   /** Keep the chat in the cache for 5 minutes instead of an hour. The system prompt keeps its hour. */
   shortHistoryCache: boolean;
+  /** In chats with client tools, put the thinking back on every reply, not only on those that call a tool. */
+  keepAllThinking: boolean;
 }
 
 export type Config = FileConfig & StartOptions & { secrets: Secrets };
@@ -151,6 +153,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv, baseDir = proc
     ownLabel: false,
     manualDynamicCache: false,
     shortHistoryCache: false,
+    keepAllThinking: false,
   };
 }
 
@@ -165,6 +168,7 @@ export function parseStartArgs(argv: readonly string[]): StartOptions {
     ownLabel: argv.includes(START_FLAGS.ownLabel),
     manualDynamicCache: argv.includes(START_FLAGS.manualDynamicCache),
     shortHistoryCache: argv.includes(START_FLAGS.shortHistoryCache),
+    keepAllThinking: argv.includes(START_FLAGS.keepAllThinking),
   };
 }
 
