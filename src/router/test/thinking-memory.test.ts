@@ -189,6 +189,16 @@ describe('with allReplies', () => {
     expect(signatures(recall, req([...told(), call('c1'), result('c1')]))).toEqual(['plan', '1']);
   });
 
+  it('counts the same reply in another chat as a use', () => {
+    let time = 0;
+    const recall = createThinkingMemory({ allReplies: true, now: () => time });
+    recall(req(START)).remember(plan, undefined);
+    time = 23 * 3_600_000;
+    recall(req(START)).remember([think('other chat'), plan[1]!], undefined);
+    time += 2 * 3_600_000;
+    expect(signatures(recall, req(told()))).toEqual(['plan']);
+  });
+
   it('never puts a step behind other thinking than it was made with', () => {
     const recall = planned();
     const ready = [...told(), { role: 'assistant', content: 'Ready.' }, user('Go on.')];

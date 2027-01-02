@@ -98,6 +98,11 @@ export function createThinkingMemory({ now = Date.now, maxSize = MAX_SIZE, allRe
     size -= replies.get(id)?.size ?? 0;
     replies.delete(id);
   };
+  const use = (id: string, kept: Kept): void => {
+    kept.usedAt = now();
+    replies.delete(id);
+    replies.set(id, kept);
+  };
 
   return ({ claudeModel, tools, systemPrompt, history, livePrompt, params }, onlySplit) => {
     for (const [id, kept] of replies) if (now() - kept.usedAt > KEEP_MS) drop(id);
@@ -121,11 +126,7 @@ export function createThinkingMemory({ now = Date.now, maxSize = MAX_SIZE, allRe
     let first = Math.max(usable.length - 1, 0);
     while (first > 0 && usable[first]!.kept.previous === usable[first - 1]!.kept.key && usable[first]!.kept.split === usable[first - 1]!.kept.split) first--;
     const run = usable.slice(first);
-    for (const { id, kept } of run) {
-      kept.usedAt = now();
-      replies.delete(id);
-      replies.set(id, kept);
-    }
+    for (const { id, kept } of run) use(id, kept);
 
     return {
       thinking: new Map(run.map(({ item, blocks }) => [item, blocks])),
@@ -139,7 +140,10 @@ export function createThinkingMemory({ now = Date.now, maxSize = MAX_SIZE, allRe
         const old = replies.get(id);
         // Another chat got the same reply to the same messages. Its thinking fits here as well, and that chat
         // may have steps that were signed after it.
-        if (old && old.before === before && old.previous === previous && old.split === split) return;
+        if (old && old.before === before && old.previous === previous && old.split === split) {
+          use(id, old);
+          return;
+        }
         drop(id);
         const kept: Kept = { key: randomUUID(), before, previous, split, blocks, size: JSON.stringify(blocks).length, usedAt: now() };
         replies.set(id, kept);

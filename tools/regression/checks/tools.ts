@@ -260,7 +260,7 @@ export const check27: Check = {
       if (first.calls.length > 0 || first.text.trim() === '') return null;
       return [{ role: 'assistant', content: first.text }, user('Yes, go on.')];
     });
-    if (notes.length === 0) throw new Skip('no model thought enough to measure');
+    if (notes.length === 0) throw new Skip('no model gave a reply to measure');
     return notes.join('; ');
   },
 };
