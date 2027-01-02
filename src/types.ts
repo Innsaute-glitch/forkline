@@ -185,7 +185,8 @@ export type FinishReason = 'stop' | 'length' | 'content_filter' | 'tool_calls';
  * `started` means the model was really called (first stream_event).
  */
 export type RunEvent =
-  | { type: 'started'; sessionId: string; model: string }
+  /** `usage`: the counts in the API's `message_start`. Its output count is not the reply's. */
+  | { type: 'started'; sessionId: string; model: string; usage?: TokenUsage }
   | { type: 'reasoning'; text: string }
   | { type: 'text'; text: string }
   /** A tool call begins. `index` counts the calls of one reply from 0. */

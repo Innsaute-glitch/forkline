@@ -15,6 +15,7 @@ import type {
   RunEvent,
   StreamContext,
   StreamResult,
+  TokenUsage,
 } from '../types.js';
 import { prepend } from './first-event.js';
 import type { Limiter } from './limiter.js';
@@ -137,16 +138,18 @@ export function createChatHandler(deps: ChatDeps) {
       return reply;
     };
 
+    const logUsage = (usage: TokenUsage, output: number | null) => {
+      rec.usage = {
+        input: usage.inputTokens,
+        output,
+        cacheRead: usage.cacheReadTokens,
+        cacheWrite: usage.cacheWriteTokens,
+      };
+    };
+
     const recordUsage = (result: StreamResult | null) => {
       if (!result) return;
-      if (result.usage) {
-        rec.usage = {
-          input: result.usage.inputTokens,
-          output: result.usage.outputTokens,
-          cacheRead: result.usage.cacheReadTokens,
-          cacheWrite: result.usage.cacheWriteTokens,
-        };
-      }
+      if (result.usage) logUsage(result.usage, result.usage.outputTokens);
       if (result.error) rec.errorCode ??= result.error.code;
     };
 
@@ -206,6 +209,8 @@ export function createChatHandler(deps: ChatDeps) {
         await gen.return(undefined);
         return sendError(bridgeError('upstream', 'the run did not start with a started event'));
       }
+      // Logged now, so that a reply that never finishes has it; a final usage replaces it.
+      if (head.usage) logUsage(head.usage, null);
 
       const done: { result: StreamResult | null } = { result: null };
       const ctxFor = (): StreamContext => ({
