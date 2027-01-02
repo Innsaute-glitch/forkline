@@ -109,6 +109,12 @@ describe('thinking memory', () => {
     expect(recall(req([...START, call('c1', 'One.'), result('c1')]), undefined).thinking.size).toBe(0);
   });
 
+  it('leaves it out, without an error, when the model wrote arguments that are not JSON', () => {
+    const recall = createThinkingMemory();
+    recall(req(START), undefined).remember([think('1'), use('c1', '{"name": a')]);
+    expect(signatures(recall, req(ONE))).toEqual([]);
+  });
+
   it('remembers nothing for a reply without thinking or without a call', () => {
     const recall = createThinkingMemory();
     recall(req(START), undefined).remember([use('c1')]);

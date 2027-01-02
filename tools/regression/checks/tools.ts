@@ -215,7 +215,8 @@ export const check26: Check = {
       const first = await step(ctx, translateChat(ctx, messages, options), router);
       assert(first.calls[0], `${model} made no call: ${quote(first.text)}`);
       const thought = first.usage?.thinkingTokens ?? 0;
-      if (thought < 50) {
+      // The two prompts differ in the thinking alone, so a few tokens are enough to tell.
+      if (thought < 10) {
         ctx.note(`${model}: only ${thought} thinking tokens, nothing to measure`);
         continue;
       }

@@ -9,7 +9,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ChatItem, HistoryItem, ReplyBlock, ThinkingBlock, TranslatedRequest } from '../types.js';
 import { inRequestOrder } from './first-change.js';
 
-const KEEP_MS = 24 * 60 * 60 * 1000;
+/** Since the last use. The cache split remembers as long: another split makes the thinking invalid. */
+export const KEEP_MS = 24 * 60 * 60 * 1000;
 /** Characters of thinking, signatures included. The oldest go first. */
 const MAX_SIZE = 20_000_000;
 
@@ -39,6 +40,15 @@ const hash = (...parts: unknown[]): string => createHash('sha256').update(JSON.s
 /** A reply is known by its first tool call: the API gives every call an id of its own. */
 const idOf = (blocks: ReplyBlock[]): string | null => blocks.find((block) => block.type === 'tool_use')?.id ?? null;
 
+/** The arguments as the model wrote them, or undefined when they are not JSON: a client may have repaired them. */
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json || '{}');
+  } catch {
+    return undefined;
+  }
+}
+
 /** The reply's blocks for this message, or null when the client sent something else than the model said. */
 function blocksFor(item: Step, blocks: ReplyBlock[]): ReplyBlock[] | null {
   const calls = blocks.filter((block) => block.type === 'tool_use');
@@ -46,7 +56,7 @@ function blocksFor(item: Step, blocks: ReplyBlock[]): ReplyBlock[] | null {
     calls.length === item.toolCalls.length &&
     calls.every((call, index) => {
       const { id, name, input } = item.toolCalls[index]!;
-      return call.id === id && call.name === name && isDeepStrictEqual(JSON.parse(call.json || '{}'), input);
+      return call.id === id && call.name === name && isDeepStrictEqual(parsed(call.json), input);
     });
   if (!sameCalls) return null;
 

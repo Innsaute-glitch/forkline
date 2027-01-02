@@ -107,6 +107,19 @@ describe('the automatic cache split', () => {
     expect(split(request([RULES, 'note 2'], { claudeModel: 'other' }))).toBeUndefined();
   });
 
+  it('sends the same texts with the same split for a day, so that thinking signed for it still fits', () => {
+    let time = 0;
+    const split = createCacheSplitter(() => time);
+    split(request([RULES, 'note 1']));
+    expect(split(request([RULES, 'note 2']))).toBe(2);
+    time += 3 * HOUR;
+    expect(split(request([RULES, 'note 2']))).toBe(2);
+    time += 23 * HOUR;
+    expect(split(request([RULES, 'note 2']))).toBe(2);
+    time += 25 * HOUR;
+    expect(split(request([RULES, 'note 2']))).toBeUndefined();
+  });
+
   it('forgets what was sent over an hour ago', () => {
     let now = 0;
     const split = createCacheSplitter(() => now);

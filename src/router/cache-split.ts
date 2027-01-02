@@ -5,6 +5,7 @@
 // belongs to: what counts is which beginnings are in the cache.
 import { createHash } from 'node:crypto';
 import type { TranslatedRequest } from '../types.js';
+import { KEEP_MS } from './thinking-memory.js';
 
 /** As long as Claude Code asks the API to keep a cached prompt. */
 const CACHE_MS = 60 * 60 * 1000;
@@ -35,7 +36,7 @@ export function createCacheSplitter(now: () => number = Date.now): (translated: 
     // The cache is per model, so the model is part of the first hash.
     const hashes = systemPrompt.map((text, index) => hash(index === 0 ? [claudeModel, text] : text));
     const sentAt = now();
-    requests = requests.filter((sent) => sentAt - sent.sentAt <= CACHE_MS);
+    requests = requests.filter((sent) => sentAt - sent.sentAt <= KEEP_MS);
 
     /**
      * The longest beginning that an earlier request left in the cache as a piece of its own. A request
@@ -48,6 +49,8 @@ export function createCacheSplitter(now: () => number = Date.now): (translated: 
     for (const sent of requests) {
       const length = sharedLength(sent.hashes, hashes);
       if (length === hashes.length && length === sent.hashes.length) same = sent;
+      // Nothing of it is in the cache any more.
+      if (sentAt - sent.sentAt > CACHE_MS) continue;
       // All of this request is no split, and Forkline's own header alone is not worth one.
       if (length <= 1 || length === hashes.length) continue;
       shared.push(length);
@@ -62,7 +65,8 @@ export function createCacheSplitter(now: () => number = Date.now): (translated: 
       const others = shared.filter((other) => other >= length).length;
       return length > cached && others * (size(length) - size(cached)) >= size(length);
     });
-    // The same texts again go out exactly as before: all of them are in the cache that way.
+    // The same texts again go out exactly as before: all of them are in the cache that way. After the
+    // cache is gone too, because the thinking of earlier tool steps is signed for that split.
     const split = same ? same.split : Math.max(cached, ...longer) || undefined;
 
     requests = requests.filter((sent) => sent !== same);
