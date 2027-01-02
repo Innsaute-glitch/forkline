@@ -42,7 +42,7 @@ Forkline rebuilds every request and stores no chats. The one thing it remembers 
 - Streaming and non-streaming chat completions.
 - Visible reasoning, when the model produces it.
 - `stop` strings, enforced on the visible text.
-- Images in user messages, as base64 `data:` URLs.
+- Images in user messages, as base64 `data:` URLs of PNG, JPEG, GIF or WebP.
 - The client's own tools: calls are returned to the client, and results sent back are passed on. See [Tools](#tools).
 - `reasoning_effort` (or `reasoning: { "effort": ... }`) and `max_tokens` mapping.
 - Token usage with cached and thinking tokens, in the OpenAI fields.
@@ -78,6 +78,7 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | `blank-assistant-dropped` | An assistant message in the history with no text and no tool call was removed. Claude Code would put a made-up reply there |
 | `message-name-ignored` | A message's `name` was ignored: Claude has no such field |
 | `image-detail-ignored` | An image's `detail` was ignored, unless it was `auto` |
+| `image-type-corrected` | An image labelled `image/jpg` was sent as `image/jpeg`, with the data unchanged |
 | `reasoning-replay-ignored` | Reasoning resent on an assistant message was ignored |
 | `cache-marker-ignored` | A [cache marker](#cache-split) had no effect and was left out |
 | `continue-nudge-as-user` | A system message after a final assistant message was sent as the user's message, so a client's Continue action works |
@@ -153,6 +154,10 @@ curl http://127.0.0.1:8800/v1/chat/completions \
 
 Then point your client at `http://127.0.0.1:8800/v1` with the same key.
 
+### Stopping the server
+
+`Ctrl+C` in a terminal also reaches Claude Code, so a running reply ends at once. The systemd service in `deploy/` signals only the server: a running reply gets 10 s to finish before it is cut off, and stopping takes about 15 s at the most.
+
 ## Configuration
 
 Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json` shows every field in use except `systemHeader`, which is optional.
@@ -215,7 +220,9 @@ What it changes:
 |---|---|
 | `POST /v1/chat/completions` | Chat, streaming or not |
 | `GET /v1/models` | The configured models |
-| `GET /health` | Status, active and queued requests, and the latest subscription usage |
+| `GET /health` | Status, active and queued requests, and `rateLimits` |
+
+`rateLimits` is normally `null`: with the default `outputLimit: "stop"`, successful replies bring no subscription usage. A request refused at a usage limit, or for missing usage credits, can fill it. With `"continue"` replies may fill it too, but that has not been tried against the real service. An entry stays until a newer one or a restart, so it can say `rejected` long after requests work again: see its `updatedAt`.
 
 Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like this, with `code` holding the HTTP status:
 
@@ -243,7 +250,7 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 
 **Parameters and models**
 - `temperature`, `top_p`, `seed` and other sampling fields have no effect. Claude Code offers no such controls.
-- `n` above 1, `response_format` and assistant prefill are rejected with a 400. So is tool history on a model without `clientTools`.
+- `n` above 1, any `response_format` other than `{"type": "text"}` and assistant prefill are rejected with a 400. So is tool history on a model without `clientTools`.
 - Claude Code can't resume partway through a reply. A client's Continue action asks the model to carry on instead, so a sentence cut off mid-word may not join perfectly.
 - A reply that reaches `max_tokens` ends there with `finish_reason: length`, after one request, and thinking counts towards the limit. If thinking uses the whole limit, the reply is empty. With `outputLimit: "continue"`, Claude Code instead continues up to three times (each a new request) and the reply then ends in an error.
 - Remote image URLs are never fetched.

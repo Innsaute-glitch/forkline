@@ -19,27 +19,26 @@ How each item was checked:
 - **Stop stops at once.** Live, Claude Code ended 11 to 18 ms after a stop (4 of 4); it was 2.8 s.
 - **Nothing but Forkline's own temp folder is deleted from `configDir`.** It used to delete `projects` there, which in `~/.claude` holds Claude Code's transcripts and project memory.
 
-## Bugs to fix
+## Fixed since (2027-01-03)
 
-### 1. `/health` has no usage figures
-- **Cause:** the setting that ends each run after one reply also stops the usage event. Live: 0 of 24 replies had it.
-- **Fix:** correct the docs, or ask Claude Code through the SDK's experimental usage request. That needs the owner's yes, because it makes Claude Code call the usage endpoint.
-
-### 2. Stopping the server can cut a running reply
-- The 10 s wait is lost when the whole process group is signalled, as Ctrl+C does (offline, 6 of 6). The systemd unit's `KillMode=control-group` should do the same (read). `mixed` should fix it; test it on the VPS.
-- A client that stops reading can block shutdown (offline, 2 of 2, rare).
+- **1. `/health` has no usage figures:** the docs now say so. Asking Claude Code through the SDK's experimental usage request was the other way, and was not chosen.
+- **2. Stopping the server could cut a running reply:** the service now signals only the server (`KillMode=mixed`). Tried with a stand-in, not yet on the VPS. Ctrl+C still cuts a reply, and the docs say so.
+- **A slow client** no longer holds the slot, sets off the idle timer or blocks shutdown.
+- **Claude Code that ignores the stop signal** is killed after 2 s. Nothing did that before (found on the way).
+- **Stopped and broken replies** log their input and cache counts.
+- **`data:image/jpg`** and **`response_format: {"type":"text"}`** are accepted.
 
 ## Gains worth having
 
 ### 3. `response_format` with a JSON schema
 - **How:** `CLAUDE_CODE_EXTRA_BODY` (documented) can carry the API's own `output_config.format`. Live: valid JSON as normal text, one request, 3 of 3.
-- `json_object` has no match and stays refused. `{"type":"text"}` is refused today for no reason.
+- `json_object` has no match and stays refused.
 - **Effort** small to medium. **Risk** medium: the variable can override anything, so Forkline must fill it from a fixed list. Only useful if a client needs it.
 - The same route carries stop strings to the API (live), which would let Claude stop by itself.
 
 ### 4. Why the cache missed, and what it saved
 - The API can say why a request missed the cache. With the real id of the previous reply it answered `system_changed` (live, 2 of 2). Forkline sends an invented id today.
-- A small command could sum up cache use per model and day from the log. Stopped replies log no usage yet, so that comes first.
+- A small command could sum up cache use per model and day from the log. Stopped replies have no output count in the log.
 - **Effort** small to medium. **Risk** low. **Rules:** none; no text changes.
 
 ### 5. Shorter silence when Claude is overloaded
@@ -50,12 +49,8 @@ How each item was checked:
 Offline or read, unless marked.
 
 **Behaviour**
-- **Stopped and broken replies log no usage**, so any savings total would be wrong. `message_start` already has the input and cache numbers.
-- **`data:image/jpg` is refused** with a 400; only `image/jpeg` passes. One such image in the history blocks the whole chat. Accepting it is a change to report.
-- **`response_format: {"type":"text"}` is refused**, though it asks for what happens anyway.
 - **`tool_choice: "none"` still offers the tools.** It is reported as ignored. The owner's choice.
-- **A slow client holds the slot and the idle timer.** Same cause as the blocked shutdown in item 2: the wait for the client ignores the abort.
-- **Paid credits in use** are reported by Claude Code in the usage event and dropped. `/health` could show them once item 1 is solved.
+- **Paid credits in use** are reported by Claude Code in the usage event and dropped. `/health` could show them, but with the default `outputLimit` that event normally doesn't arrive.
 
 **Error texts to improve**
 
@@ -69,7 +64,7 @@ Offline or read, unless marked.
 | `Prompt is too long` | Lower the client's context size or start a new chat |
 | `model returned an empty reply` | Regenerate to try again |
 | `Claude Code ended without a result` | A message that is only a Claude Code marker gets no reply; add some words |
-| `process exited with code 143` or `broke off`, at a shutdown | Forkline is restarting |
+| `process exited with code 143` or `broke off`, after Ctrl+C | Forkline was stopped |
 | `server is busy` | Wait for the running reply, or raise `concurrency` |
 | `message intercepted as a Claude Code command` | Reword the message |
 
@@ -83,9 +78,7 @@ Offline or read, unless marked.
 
 **Docs to correct**
 - README: `timeouts` is called an overall limit, which holds only until the reply starts.
-- README and `HANDOFF.md`: `/health` usage (item 1).
 - `deploy/TERMUX.md`: `firstByteMs` is the first frame, not the first text.
-- `deploy/forkline.service`: its comment promises the 10 s wait (item 2).
 - Runbook, "Adding a model": doesn't say that the installer keeps the old config, so new models don't arrive with an upgrade.
 
 ## Settings in Lumiverse that keep the cache

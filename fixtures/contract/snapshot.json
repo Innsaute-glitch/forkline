@@ -8,6 +8,7 @@
   "constants.ADJUSTMENT.effortMapped": "\"effort-mapped\"",
   "constants.ADJUSTMENT.environmentBlockReplaced": "\"environment-block-replaced\"",
   "constants.ADJUSTMENT.imageDetailIgnored": "\"image-detail-ignored\"",
+  "constants.ADJUSTMENT.imageTypeCorrected": "\"image-type-corrected\"",
   "constants.ADJUSTMENT.maxTokensCapped": "\"max-tokens-capped\"",
   "constants.ADJUSTMENT.messageNameIgnored": "\"message-name-ignored\"",
   "constants.ADJUSTMENT.modelDefaulted": "\"model-defaulted\"",
