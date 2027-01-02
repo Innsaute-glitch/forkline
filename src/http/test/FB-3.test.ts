@@ -1,15 +1,20 @@
 // FB-3: a client that reads slowly or not at all holds no slot, sets off no timer and does not block shutdown.
 // Real sockets, real translator, runner and stream mapper; only Claude Code is faked.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { subscribe } from 'node:diagnostics_channel';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http, { type IncomingMessage } from 'node:http';
-import net from 'node:net';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { query as sdkQuery, type Query, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { run, type QueryFn } from '../../runner/run.js';
+import { stopProcessOnAbort } from '../../runner/stop-process.js';
 import { goldenConfig } from '../../test/helpers.js';
 import { buildServer } from '../server.js';
-import { AUTH, captureLog, fakeRouter } from './fakes.js';
+import { AUTH, captureLog, events, fakeRouter, replay } from './fakes.js';
 import { CHAT } from './harness.js';
 
 const MODEL = 'claude-haiku-5-5';
@@ -234,4 +239,102 @@ describe('FB-3: other connections at shutdown', () => {
     expect(await timed(app.close())).toBeLessThan(2000);
     agent.destroy();
   });
+});
+
+// Claude Code that ignores SIGTERM. The real SDK starts it in place of its own program, so no network and no token.
+const dir = mkdtempSync(join(tmpdir(), 'forkline-fb3-'));
+const STUBBORN = join(dir, 'stubborn.mjs');
+writeFileSync(
+  STUBBORN,
+  `import { createInterface } from 'node:readline';
+const out = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+const model = '${MODEL}';
+process.on('SIGTERM', () => {});
+process.stdout.on('error', () => {});
+setInterval(() => {}, 1000);
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.type !== 'control_request' || m.request.subtype !== 'initialize') return;
+  out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
+  out({ type: 'system', subtype: 'init', model, tools: [] });
+  out({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { model, usage: { input_tokens: 40, output_tokens: 1 } } } });
+  out({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Once' } } });
+});
+`,
+);
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe('FB-3: Claude Code that ignores SIGTERM', () => {
+  const children: ChildProcess[] = [];
+  subscribe('child_process', (message) => void children.push((message as { process: ChildProcess }).process));
+  const gone = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
+  afterEach(() => {
+    for (const child of children.splice(0)) if (!gone(child)) child.kill('SIGKILL');
+  });
+
+  async function startStubborn() {
+    const cap = captureLog();
+    const config = goldenConfig();
+    const app = buildServer({
+      config: { ...config, paths: { ...config.paths, workDir: dir, configDir: dir } },
+      log: cap.log,
+      router: fakeRouter(),
+      run: (input) => run(input, (p) => sdkQuery({ ...p, options: { ...p.options, pathToClaudeCodeExecutable: STUBBORN } })),
+      shutdownGraceMs: 100,
+    });
+    apps.push(app);
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    return { app, port: (app.server.address() as AddressInfo).port, requests: cap.requests };
+  }
+  const replying = () => vi.waitFor(() => expect(children).toHaveLength(1));
+
+  it.each([true, false])('is gone when shutdown is done, with one server-shutdown line (stream: %s)', async (streaming) => {
+    const { app, port, requests } = await startStubborn();
+    const answer = post(port, streaming).read();
+    await replying();
+    await sleep(500);
+    const took = await timed(app.close());
+    expect(gone(children[0]!)).toBe(true);
+    expect(took).toBeLessThan(4000);
+    expect(requests().map((line) => line.errorCode)).toEqual(['server-shutdown']);
+    await answer;
+  }, 15_000);
+
+  it('is gone about 2 s after its client left, and the slot is free', async () => {
+    const { port, requests } = await startStubborn();
+    const client = post(port, true);
+    await client.response;
+    await replying();
+    await sleep(500);
+    client.req.destroy();
+    await vi.waitFor(() => expect(gone(children[0]!)).toBe(true), { timeout: 3500 });
+    await logged(requests);
+    expect(await health(port)).toMatchObject({ active: 0 });
+  }, 15_000);
+
+  it('holds shutdown until it is gone, also when its run has ended already', async () => {
+    let child: ChildProcess | undefined;
+    const app = buildServer({
+      config: goldenConfig(),
+      log: captureLog().log,
+      router: fakeRouter(),
+      // A run that ends without waiting for its process.
+      run: (input) =>
+        (async function* () {
+          const stop = new AbortController();
+          const cleanup = stopProcessOnAbort('left-behind', stop.signal);
+          child = spawn(process.execPath, [STUBBORN, '--resume=left-behind']);
+          await sleep(300);
+          stop.abort();
+          cleanup();
+          yield* replay(events('plain-text'))(input);
+        })(),
+      shutdownGraceMs: 100,
+    });
+    apps.push(app);
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    await post((app.server.address() as AddressInfo).port, false).read();
+    await app.close();
+    expect(gone(child!)).toBe(true);
+  }, 15_000);
 });

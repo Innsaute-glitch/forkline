@@ -6,6 +6,7 @@ import { SDK_VERSION } from '../constants.js';
 import { bridgeError, toErrorBody } from '../errors.js';
 import type { Logger, RequestLogFields } from '../logger.js';
 import { latestRateLimits, type RunFn } from '../runner/index.js';
+import { stoppingProcesses } from '../runner/stop-process.js';
 import type { BridgeErrorInfo, Router } from '../types.js';
 import { bearerMatches } from './auth.js';
 import { CHAT_PATH, createChatHandler } from './chat.js';
@@ -123,7 +124,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     const deadline = Date.now() + shutdownGraceMs;
     while ((inflight.size > 0 || undelivered.size > 0) && Date.now() < deadline) await sleep(50);
     for (const controller of inflight) controller.abort();
-    for (let i = 0; i < 100 && inflight.size > 0; i += 1) await sleep(50);
+    // A run can end before its process does, and exiting then would leave the process running.
+    for (let i = 0; i < 100 && (inflight.size > 0 || stoppingProcesses() > 0); i += 1) await sleep(50);
   });
 
   return app;
