@@ -220,7 +220,9 @@ What it changes:
 |---|---|
 | `POST /v1/chat/completions` | Chat, streaming or not |
 | `GET /v1/models` | The configured models |
-| `GET /health` | Status, active and queued requests, and the latest subscription usage |
+| `GET /health` | Status, active and queued requests, and `rateLimits` |
+
+`rateLimits` is normally `null`: with the default `outputLimit: "stop"`, successful replies bring no subscription usage. A request refused at a usage limit can fill it, and with `"continue"` replies do too. An entry stays until a newer one or a restart, so it can be out of date (see its `updatedAt`).
 
 Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like this, with `code` holding the HTTP status:
 
