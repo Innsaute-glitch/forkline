@@ -51,19 +51,6 @@ export function adjustmentsHeader(adjustments: string[]): string {
   return adjustments.map((name) => name.replace(/[^\x21-\x2b\x2d-\x7e]/g, '?')).join(',');
 }
 
-/** Resolves on drain, or on close so a vanished client cannot hang the loop. */
-function drained(res: FastifyReply['raw']): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      res.off('drain', done);
-      res.off('close', done);
-      resolve();
-    };
-    res.once('drain', done);
-    res.once('close', done);
-  });
-}
-
 export function createChatHandler(deps: ChatDeps) {
   const { config, log, router, run, limiter, inflight } = deps;
 
@@ -250,7 +237,9 @@ export function createChatHandler(deps: ChatDeps) {
           for await (const frame of toSse(events, ctxFor())) {
             if (clientGone || raw.destroyed) break;
             rec.firstByteMs ??= elapsed();
-            if (!raw.write(frame)) await drained(raw);
+            // Never wait for the client: Node holds what it has not read. Waiting would stop the run from being
+            // read, which sets off the idle timer, keeps the slot and holds up shutdown.
+            raw.write(frame);
           }
         } finally {
           if (!raw.destroyed && !raw.writableEnded) raw.end();
@@ -265,7 +254,12 @@ export function createChatHandler(deps: ChatDeps) {
       const completion = await toCompletion(events, ctxFor());
       recordUsage(done.result);
       if (clientGone) return sendNothing();
-      if (!completion.ok) return sendError(completion.error);
+      if (!completion.ok) {
+        const sent = sendError(completion.error);
+        // With no error of its own, the run was cut by shutdown. The client gets the same answer; the log says why.
+        if (ctl.signal.aborted && !done.result?.error) rec.errorCode = SERVER_SHUTDOWN;
+        return sent;
+      }
       taken = true;
       rec.status = 200;
       rec.firstByteMs ??= elapsed();
