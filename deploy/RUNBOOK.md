@@ -1,6 +1,6 @@
 # Forkline on a VPS: runbook
 
-For one person, following the steps in order. Everything here is run by you on the VPS. Commands with `sudo` need an account that may use it.
+For one person, following the steps in order. Everything here is run by you on the VPS. Commands with `sudo` need an account that may use it. The service and these steps have not yet been run on a real server.
 
 What you get: a service called `forkline`, run by its own user `forkline`, listening on the VPS's Tailscale address only (port 8800), reached by Lumiverse with an API key. Nothing is open to the public internet.
 
@@ -147,6 +147,8 @@ Tick each box once.
 | Turn the own client label on or off | See "Own client label" below |
 
 Logs hold request metadata only (route, model, timings, token counts, adjustments, error codes), never message text, the key or the token.
+
+Stopping or restarting the service, also by the installer, gives a running reply 10 s to finish, then cuts it off. It takes about 15 s at the most.
 
 **Own client label (optional).** The start flag `--own-label` makes requests name Forkline as the client instead of the Agent SDK's `sdk-ts`. The README's "Start flags" section explains why and what it changes; it is off unless you turn it on. The installer replaces the unit file on every upgrade, so add the flag with a drop-in, which it leaves alone:
 ```

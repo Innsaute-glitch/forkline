@@ -149,7 +149,7 @@ proot-distro login ubuntu
 cd ~/forkline && npm start
 ```
 
-Stop it with `Ctrl+C`, then type `exit` and run `termux-wake-unlock`. The wake lock uses battery, so release it when you're done.
+Stop it with `Ctrl+C`, then type `exit` and run `termux-wake-unlock`. `Ctrl+C` also reaches Claude Code and ends a running reply at once, so let it finish first. The wake lock uses battery, so release it when you're done.
 
 Update it:
 
