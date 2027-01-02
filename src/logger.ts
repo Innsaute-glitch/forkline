@@ -19,7 +19,7 @@ export interface RequestLogFields {
   adjustments: string[];
   durationMs: number;
   firstByteMs: number | null;
-  /** `output` is null when the reply was stopped or broke after the model started: the rest is what it read. */
+  /** `output` is null when the reply was stopped, refused or broke after the model started and no final count came: the rest is what it read. */
   usage: { input: number; output: number | null; cacheRead: number; cacheWrite: number } | null;
   errorCode: string | null;
 }
