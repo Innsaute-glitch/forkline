@@ -202,7 +202,15 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
           if (!started) {
             started = true;
             arm(config.timeouts.streamIdleMs, 'idle');
-            yield { type: 'started', sessionId: plan.sessionId, model: ev.message.model };
+            // What the model has read. A reply that is stopped or breaks off has no final counts.
+            const read = ev.message.usage;
+            const usage: TokenUsage | undefined = read && {
+              inputTokens: read.input_tokens,
+              outputTokens: read.output_tokens,
+              cacheReadTokens: read.cache_read_input_tokens ?? 0,
+              cacheWriteTokens: read.cache_creation_input_tokens ?? 0,
+            };
+            yield { type: 'started', sessionId: plan.sessionId, model: ev.message.model, usage };
           }
         } else if (ev.type === 'message_delta') {
           if (ev.delta.stop_reason === 'refusal') facts.stopReasonRefusal = true;
