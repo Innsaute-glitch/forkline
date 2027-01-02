@@ -89,7 +89,7 @@ Forkline passes the client's own tools to the model and returns the calls. The c
 - Works on models with `"clientTools": true` in the config. On others, tools are ignored and reported, as before. The example config turns it on for the models it was tested with: Opus 5.6, 5.5 and 5, Sonnet 5.6, 5.5 and 5, and Haiku 5.5. It also needs the default `outputLimit` and `firstMessage`.
 - Each step of an agent is one request. In a test with 66 tools, about 95% of each later step was read from cache.
 - The model keeps its thinking between steps. Clients can't send it back in a form the API accepts, so Forkline holds replies that call tools: the thinking, the text and the tool arguments, in memory only. They are removed at the first request after a day without use, or when Forkline stops.
-  - A plan made in a plain reply ("here is the plan, shall I start?") loses its thinking, because that reply calls no tool. Start with `--keep-all-thinking` to keep the thinking of every reply in chats where the client sends tools. It costs more input tokens. Claude Code asks the API to keep all thinking in the prompt, also from before your latest message. That this works has not been measured yet: `npm run regression -- --only 27` does. A reply cut at the length limit or by a stop string is left out. Chats without tools stay as they are.
+  - A plan made in a plain reply ("here is the plan, shall I start?") loses its thinking, because that reply calls no tool. Start with `--keep-all-thinking` to keep the thinking of every reply in chats where the client sends tools. It costs more input tokens. Claude Code asks the API to keep all thinking in the prompt, also from before your latest message. `npm run regression -- --only 27` tests that against the real API. A reply cut at the length limit or by a stop string is left out. Chats without tools stay as they are.
   - The API ties thinking to everything before it. After an edit, or a change of system prompt, tools, model or effort, the thinking that came after that point is left out, and the chat goes on without it.
   - A note that your client moves to the end on every step counts as such a change, so no thinking is kept then. Leave the note where it was, or, if its text never changes, put it in the system prompt.
   - Thinking that is sent back counts as input tokens. The `thinkingRestored` field of each `request` log line says how many replies had theirs put back. If the API refuses it all the same, Claude Code sends the request again without it, and nothing in the log shows that.
@@ -117,7 +117,7 @@ As a result the model doesn't know the date, its working folder, or its exact mo
 
 - Node.js 22 (`.nvmrc` holds the exact version)
 - A Claude subscription and a token from `claude setup-token`
-- Linux. It has been tested on x64 only. Android through Termux is possible but untested: see [deploy/TERMUX.md](deploy/TERMUX.md)
+- Linux. It is tested on x64. It has also run on an Android phone through Termux, with less testing: see [deploy/TERMUX.md](deploy/TERMUX.md)
 
 ## Quick start
 
@@ -155,7 +155,7 @@ Then point your client at `http://127.0.0.1:8800/v1` with the same key.
 
 ## Configuration
 
-Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json` shows every field.
+Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json` shows every field in use except `systemHeader`, which is optional.
 
 | Field | Purpose |
 |---|---|
@@ -247,6 +247,7 @@ Every route needs `Authorization: Bearer <FORKLINE_API_KEY>`. Errors look like t
 - Claude Code can't resume partway through a reply. A client's Continue action asks the model to carry on instead, so a sentence cut off mid-word may not join perfectly.
 - A reply that reaches `max_tokens` ends there with `finish_reason: length`, after one request, and thinking counts towards the limit. If thinking uses the whole limit, the reply is empty. With `outputLimit: "continue"`, Claude Code instead continues up to three times (each a new request) and the reply then ends in an error.
 - Remote image URLs are never fetched.
+- Claude Code shrinks an image larger than about 2000 pixels on a side and adds a line of text with its original and new size. No setting turns that off, and Forkline doesn't report it. Resize the image first if that matters.
 - Fable models need usage credits. Without them, requests return a 429.
 - Compaction is off, so a chat that outgrows the context window should fail with a clear error. It is never silently rewritten. This hasn't been tested end to end.
 
@@ -299,7 +300,7 @@ The `firstChange` field of each `request` log line says where a request first di
 
 The `deploy/` folder holds an install script, a hardened systemd unit and a runbook for a VPS on Tailscale. Follow [deploy/RUNBOOK.md](deploy/RUNBOOK.md). The pack has passed syntax and unit checks but has not yet been run on a real server.
 
-To run it on an Android phone beside your client, with no server, see [deploy/TERMUX.md](deploy/TERMUX.md). That route is untested.
+To run it on an Android phone beside your client, with no server, see [deploy/TERMUX.md](deploy/TERMUX.md). It has run there, but not every check in that guide has been done.
 
 Never expose Forkline to the public internet. It drives a program on your server with your subscription.
 

@@ -2,7 +2,7 @@
 
 This runs Forkline on the same phone as your client, so you need no server and no laptop. Your client connects to `127.0.0.1` on the phone.
 
-**This setup is untested.** Forkline has only been run on Linux x64. Expect to fix things, and see [What to check](#what-to-check) for how to tell if it is working.
+**This setup is lightly tested.** Forkline ran this way on 2026-12-26, with chats and an agent tool loop on Opus 5.6. Speed, staying alive in the background and the other points under [What to check](#what-to-check) have no recorded results, so go through that list on your phone.
 
 **Why Ubuntu inside Termux?** Claude Code has no Android build, and its Linux build can't run directly on Android. `proot-distro` gives you an Ubuntu environment inside Termux, where the official Linux arm64 build runs unchanged. Some guides patch the binary so it loads on Android instead. Don't do that here: Forkline only ever runs the official, unmodified binary.
 

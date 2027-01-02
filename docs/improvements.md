@@ -82,12 +82,11 @@ Offline or read, unless marked.
 - The SDK's `runSessionStoreConformance` could test our in-memory store before an engine upgrade.
 
 **Docs to correct**
-- README: the example config "shows every field", but `systemHeader` is missing.
 - README: `timeouts` is called an overall limit, which holds only until the reply starts.
 - README and `HANDOFF.md`: `/health` usage (item 1).
 - `deploy/TERMUX.md`: `firstByteMs` is the first frame, not the first text.
 - `deploy/forkline.service`: its comment promises the 10 s wait (item 2).
-- Runbook, "Adding a model": leaves out `clientTools` and `foldsSystemMessages`. The installer also keeps the old config, so new models don't arrive with an upgrade.
+- Runbook, "Adding a model": doesn't say that the installer keeps the old config, so new models don't arrive with an upgrade.
 
 ## Settings in Lumiverse that keep the cache
 

@@ -183,7 +183,11 @@ It builds into `app.next`, checks that the config loads with the new build, and 
 ```
 { "id": "claude-...", "claudeModel": "claude-...", "maxOutputTokens": 128000 }
 ```
-Use full model ids. Restart the service, and run the regression check that each configured model is served as requested (check 13) before relying on it.
+Use full model ids. Two more fields depend on the model:
+- `"clientTools": true` passes the client's own tools to it. Without it, tools are ignored and reported. Add it once you have tested the model with tools.
+- `"foldsSystemMessages": true` is for models where Claude Code turns system messages into user text. Of the models in the example config, those are Opus 4.7, 4.6 and 4.5, Sonnet 4.6 and Haiku 4.5.
+
+Restart the service, and run the regression check that each configured model is served as requested (check 13) before relying on it.
 
 **Node.** Change `.nvmrc` in the repo to the new exact 22.x.y version and run the installer; it fetches that Node and relinks `/opt/forkline-node`.
 
