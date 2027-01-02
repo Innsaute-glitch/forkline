@@ -16,6 +16,13 @@ const EFFORT_ALIASES: readonly string[] = ['minimal', 'none'];
 /** `null` counts as unset everywhere. */
 const isSet = (value: unknown): boolean => value !== undefined && value !== null;
 
+/** `{ "type": "text" }` with nothing else set: it asks for what happens anyway, so it is accepted and not reported. */
+function isPlainText(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { type, ...rest } = value as Record<string, unknown>;
+  return type === 'text' && !Object.values(rest).some(isSet);
+}
+
 export interface ResolvedParams {
   responseModel: string;
   claudeModel: string;
@@ -41,7 +48,9 @@ export function resolveParams(request: ChatRequest, config: Config): Result<Reso
 
   // n, response_format
   if (isSet(request.n) && request.n !== 1) return fail('n must be 1; multiple choices are not supported');
-  if (isSet(request.response_format)) return fail('response_format is not supported');
+  if (isSet(request.response_format) && !isPlainText(request.response_format)) {
+    return fail('response_format is not supported');
+  }
 
   // tools
   let tools: ClientTool[] = [];

@@ -10,7 +10,9 @@ const fail = (message: string): { ok: false; error: BridgeErrorInfo } => ({
   error: bridgeError('invalid-request', message),
 });
 
-const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+const IMAGE_DATA_URL = /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+/** `image/jpg` is not a media type the API knows: such an image goes on as `image/jpeg`. */
+const JPG_LABEL = /^data:image\/jpg;/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -20,7 +22,7 @@ interface NormalizedMessage {
   content: MessageContent;
   /** User messages: no non-whitespace text and no image. Assistant messages: no text and no tool call. */
   blank: boolean;
-  /** Fields dropped from this message, as adjustment names. */
+  /** What was dropped or changed in this message, as adjustment names. */
   ignored: string[];
   /** Assistant messages only: carries reasoning_content or reasoning_details. */
   hasReasoning: boolean;
@@ -57,12 +59,12 @@ function normalizeTextContent(
 function normalizeUserContent(
   content: unknown,
   index: number,
-): Result<{ content: MessageContent; blank: boolean; detail: boolean }> {
+): Result<{ content: MessageContent; blank: boolean; detail: boolean; relabelled: boolean }> {
   if (content === undefined || content === null) {
-    return { ok: true, value: { content: '', blank: true, detail: false } };
+    return { ok: true, value: { content: '', blank: true, detail: false, relabelled: false } };
   }
   if (typeof content === 'string') {
-    return { ok: true, value: { content, blank: content.trim().length === 0, detail: false } };
+    return { ok: true, value: { content, blank: content.trim().length === 0, detail: false, relabelled: false } };
   }
   if (!Array.isArray(content)) return fail(`messages[${index}].content must be a string or an array`);
   let hasText = false;
@@ -87,10 +89,14 @@ function normalizeUserContent(
       return fail(`messages[${index}].content has an unsupported part`);
     }
   }
-  return {
-    value: { content: structuredClone(content) as OpenAIContentPart[], blank: !hasText && !hasImage, detail },
-    ok: true,
-  };
+  const parts = structuredClone(content) as OpenAIContentPart[];
+  let relabelled = false;
+  for (const part of parts) {
+    if (part.type !== 'image_url' || !JPG_LABEL.test(part.image_url.url)) continue;
+    part.image_url.url = part.image_url.url.replace(JPG_LABEL, 'data:image/jpeg;');
+    relabelled = true;
+  }
+  return { ok: true, value: { content: parts, blank: !hasText && !hasImage, detail, relabelled } };
 }
 
 function normalizeMessage(raw: unknown, index: number, tools: boolean): Result<NormalizedMessage> {
@@ -122,8 +128,9 @@ function normalizeMessage(raw: unknown, index: number, tools: boolean): Result<N
   if (role === 'user') {
     const user = normalizeUserContent(raw.content, index);
     if (!user.ok) return user;
-    const { content, blank, detail } = user.value;
+    const { content, blank, detail, relabelled } = user.value;
     if (detail) ignored.push(ADJUSTMENT.imageDetailIgnored);
+    if (relabelled) ignored.push(ADJUSTMENT.imageTypeCorrected);
     return { ok: true, value: { role, content, blank, ignored, hasReasoning: false } };
   }
   const text = normalizeTextContent(raw.content, role, index);
