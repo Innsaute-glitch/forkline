@@ -134,6 +134,22 @@ describe.each([true, false])('FB-2: usage in the log line, stream %s', (streamin
     expect(JSON.stringify(line.usage)).toBe('{"input":40,"output":60,"cacheRead":900,"cacheWrite":5}');
   });
 
+  // Claude Code gives no count then: the run finishes with all zeros, which is not what the model read.
+  it.each([
+    ['no result', []],
+    ['a result with no model usage', [result({ subtype: 'success', result: '', modelUsage: {} })]],
+  ])('a refused reply with %s keeps the counts of the start', async (_, ending) => {
+    const refusal = stream({ type: 'message_delta', delta: { stop_reason: 'refusal' }, usage: { output_tokens: 1 } });
+    const { app, requests } = makeApp([messageStart, refusal, ...ending]);
+    const res = await app.inject({ method: 'POST', url: CHAT, headers: HEADERS, payload: body(streaming) });
+    expect(requests()[0]!.usage).toEqual(AT_START);
+    // The client gets the zeros, as before.
+    const sent = streaming
+      ? res.body.split('\n\n').filter((frame) => frame.includes('"usage"')).map((frame) => JSON.parse(frame.slice('data: '.length)) as { usage: unknown })[0]
+      : (res.json() as { usage: unknown });
+    expect(sent?.usage).toEqual({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, prompt_tokens_details: { cached_tokens: 0 }, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+  });
+
   it('a failure before the model starts logs no usage', async () => {
     const line = await logged([result({ subtype: 'success', result: 'API Error', modelUsage: {} })], body(streaming));
     expect(line).toMatchObject({ errorCode: 'upstream', usage: null });

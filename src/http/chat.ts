@@ -149,7 +149,11 @@ export function createChatHandler(deps: ChatDeps) {
 
     const recordUsage = (result: StreamResult | null) => {
       if (!result) return;
-      if (result.usage) logUsage(result.usage, result.usage.outputTokens);
+      const final = result.usage;
+      // A model that started has read something, so a final usage with no input counted nothing.
+      if (final && (!rec.usage || final.inputTokens + final.cacheReadTokens + final.cacheWriteTokens > 0)) {
+        logUsage(final, final.outputTokens);
+      }
       if (result.error) rec.errorCode ??= result.error.code;
     };
 
