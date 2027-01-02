@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import type { Config } from '../config.js';
@@ -5,6 +6,7 @@ import { SDK_VERSION } from '../constants.js';
 import { bridgeError, toErrorBody } from '../errors.js';
 import type { Logger, RequestLogFields } from '../logger.js';
 import { latestRateLimits, type RunFn } from '../runner/index.js';
+import { stoppingProcesses } from '../runner/stop-process.js';
 import type { BridgeErrorInfo, Router } from '../types.js';
 import { bearerMatches } from './auth.js';
 import { CHAT_PATH, createChatHandler } from './chat.js';
@@ -20,7 +22,7 @@ export interface ServerDeps {
   shutdownGraceMs?: number;
 }
 
-/** On shutdown, in-flight requests get this long to finish before their runs are aborted. */
+/** On shutdown, runs get this long to finish and replies to reach their clients, before the rest is cut. */
 export const SHUTDOWN_GRACE_MS = 10_000;
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
@@ -30,9 +32,13 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     logger: false,
     // Fastify's limit for a hook, 10 s by default, would cut off the shutdown wait below.
     pluginTimeout: shutdownGraceMs + 10_000,
+    // Once the shutdown wait is over: a client that does not read would keep the server open for good.
+    forceCloseConnections: true,
   });
   const limiter = createLimiter(config.concurrency);
   const inflight = new Set<AbortController>();
+  /** Responses not yet handed to the network in full. A run does not wait for this, so shutdown has to. */
+  const undelivered = new Set<ServerResponse>();
 
   const sendError = (reply: FastifyReply, info: BridgeErrorInfo): FastifyReply => {
     return reply.status(info.status).send(toErrorBody(info));
@@ -40,6 +46,11 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   // Every route, including unknown ones, needs the key.
   app.addHook('onRequest', async (request, reply) => {
+    const res = reply.raw;
+    const gone = () => undelivered.delete(res);
+    undelivered.add(res);
+    // `finish`: all of it is written out. `close`: the client left first.
+    res.once('finish', gone).once('close', gone);
     if (!bearerMatches(request.headers.authorization, config.secrets.apiKey)) {
       log.warn({ method: request.method, route: request.url.split('?')[0] }, 'unauthorized');
       reply.header('WWW-Authenticate', 'Bearer');
@@ -107,12 +118,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   app.post(CHAT_PATH, createChatHandler({ config, log, router, run, limiter, inflight }));
 
-  // Shutdown: let running requests finish for a while, then abort what is left.
+  // Shutdown: give running requests and unread replies a while, then abort what is left. Fastify then
+  // closes every connection.
   app.addHook('preClose', async () => {
     const deadline = Date.now() + shutdownGraceMs;
-    while (inflight.size > 0 && Date.now() < deadline) await sleep(50);
+    while ((inflight.size > 0 || undelivered.size > 0) && Date.now() < deadline) await sleep(50);
     for (const controller of inflight) controller.abort();
-    for (let i = 0; i < 100 && inflight.size > 0; i += 1) await sleep(50);
+    // A run can end before its process does, and exiting then would leave the process running.
+    for (let i = 0; i < 100 && (inflight.size > 0 || stoppingProcesses() > 0); i += 1) await sleep(50);
   });
 
   return app;
