@@ -1,10 +1,10 @@
-// Checks 20 to 22: the client's tools. The client runs them; Claude Code only passes the call on.
+// Checks 20 to 22 and 26: the client's tools. The client runs them; Claude Code only passes the call on.
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { TOOL_RESULTS_NOTE } from '../../../src/constants.js';
 import { run, type QueryFn } from '../../../src/runner/index.js';
-import type { OpenAIMessage, RunEvent, TranslatedRequest } from '../../../src/types.js';
-import { captureRequest } from '../capture.js';
-import { assert, type Ctx, expected, quote, routerFor, Skip, StopSuite, system, translateChat, user } from '../harness.js';
+import type { OpenAIMessage, Router, RunEvent, TokenUsage, TranslatedRequest } from '../../../src/types.js';
+import { captureRequest, type CapturedBody } from '../capture.js';
+import { assert, type Ctx, expected, HAIKU, quote, routerFor, Skip, StopSuite, system, translateChat, user } from '../harness.js';
 import type { Check } from './types.js';
 
 const tool = (name: string, description: string, properties: Record<string, unknown>) => ({
@@ -29,12 +29,13 @@ interface Step {
   finishReason: string | null;
   /** Requests that got a reply from the API. */
   requests: number;
+  usage: TokenUsage | null;
 }
 
 /** One live request through the router and runner, counting the model's responses. */
-async function step(ctx: Ctx, translated: TranslatedRequest): Promise<Step> {
-  const plan = await routerFor(ctx).route(translated);
-  const out: Step = { text: '', reasoning: '', calls: [], finishReason: null, requests: 0 };
+async function step(ctx: Ctx, translated: TranslatedRequest, router: Router = routerFor(ctx)): Promise<Step> {
+  const plan = await router.route(translated);
+  const out: Step = { text: '', reasoning: '', calls: [], finishReason: null, requests: 0, usage: null };
   const counting: QueryFn = (params) => {
     const inner = query(params);
     const tapped = (async function* () {
@@ -52,7 +53,10 @@ async function step(ctx: Ctx, translated: TranslatedRequest): Promise<Step> {
     else if (event.type === 'reasoning') out.reasoning += event.text;
     else if (event.type === 'tool-call') out.calls[event.index] = { id: event.id, name: event.name, args: '' };
     else if (event.type === 'tool-arguments') out.calls[event.index]!.args += event.json;
-    else if (event.type === 'finished') out.finishReason = event.finishReason;
+    else if (event.type === 'finished') {
+      out.finishReason = event.finishReason;
+      out.usage = event.usage;
+    }
     else if (event.type === 'error') {
       if (event.error.code === 'usage-limit') throw new StopSuite(event.error.message);
       assert(false, `the runner returned an error: ${event.error.code}: ${quote(event.error.message)}`);
@@ -143,7 +147,7 @@ const PUZZLE =
 
 export const check22: Check = {
   id: '22',
-  title: 'a step after a turn with thinking is accepted, although the thinking is not sent back',
+  title: 'a step after a turn with thinking is accepted without that thinking, as after a restart or an edit',
   cost: `${THINKERS.join(' and ')}, 2 calls each`,
   async run(ctx) {
     needsTools(ctx);
@@ -163,6 +167,67 @@ export const check22: Check = {
       ctx.note(notes.at(-1)!);
     }
     if (notes.length === 0) throw new Skip('neither model is configured with clientTools');
+    return notes.join('; ');
+  },
+};
+
+/** A request without what does not count for a signature: cache points, and a lone text as a plain string. */
+const signedPart = (body: CapturedBody, messages: number): string =>
+  JSON.stringify(
+    [body.system, body.tools, body.messages.slice(0, messages).map((m) => ({ ...m, content: typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content }))],
+    (key, value: unknown) => (key === 'cache_control' ? undefined : value),
+  );
+
+export const check26: Check = {
+  id: '26',
+  title: 'thinking goes back with the tool results, and the API takes it',
+  cost: `local captures, then Haiku, ${THINKERS.join(' and ')}, 3 calls each`,
+  async run(ctx) {
+    needsTools(ctx);
+    // Free: the blocks arrive untouched, and nothing in front of them differs from the request that made them.
+    const local = routerFor(ctx, ctx.captureConfig);
+    const thinking = { type: 'thinking' as const, thinking: 'Plan.', signature: Buffer.from('regression-signature').toString('base64') };
+    const chat = [HELPER, user('Read a.txt, then b.txt.')];
+    let previous: CapturedBody | null = null;
+    for (const id of ['toolu_a', 'toolu_b', 'toolu_c']) {
+      const t = translateChat(ctx, chat, { model: THINKERS[0], extra: { tools: [READ] } });
+      const plan = await local.route(t);
+      const { body } = await captureRequest(t, plan, ctx.captureConfig);
+      if (previous) {
+        const count = previous.messages.length;
+        assert(signedPart(body, count) === signedPart(previous, count), 'a later step changes what came before the thinking, so its signature no longer fits');
+        const blocks = body.messages[count]?.content;
+        assert(JSON.stringify(Array.isArray(blocks) ? blocks[0] : null) === JSON.stringify(thinking), `the thinking did not arrive: ${quote(JSON.stringify(blocks), 300)}`);
+      }
+      previous = body;
+      plan.onToolReply!([thinking, { type: 'tool_use', id, name: 'read_file', json: '{"name":"a.txt"}' }]);
+      chat.push(callMessage([{ id, name: 'read_file', args: '{"name":"a.txt"}' }]), resultMessage(id, 'RESULT'));
+    }
+
+    // Live. Claude Code quietly drops thinking that the API refuses, so a good reply proves nothing: the
+    // prompt has to be larger than the same one without the thinking.
+    const notes: string[] = [];
+    for (const model of [HAIKU, ...THINKERS]) {
+      if (!ctx.config.models.some((entry) => entry.claudeModel === model && entry.clientTools)) continue;
+      const messages = [HELPER, user(PUZZLE)];
+      const options = { model, effort: 'high', extra: { tools: [READ] } };
+      const router = routerFor(ctx);
+      const first = await step(ctx, translateChat(ctx, messages, options), router);
+      assert(first.calls[0], `${model} made no call: ${quote(first.text)}`);
+      const thought = first.usage?.thinkingTokens ?? 0;
+      if (thought < 50) {
+        ctx.note(`${model}: only ${thought} thinking tokens, nothing to measure`);
+        continue;
+      }
+      messages.push(callMessage(first.calls, first.text), ...first.calls.map((c) => resultMessage(c.id, 'The kettle is copper.')));
+      const next = translateChat(ctx, messages, options);
+      const size = ({ usage }: Step): number => (usage ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : 0);
+      const extra = size(await step(ctx, next, expected(ctx, router, routerFor(ctx)))) - size(await step(ctx, next));
+      assert(extra > thought / 2, `${model}: ${thought} tokens of thinking, but the prompt grew by ${extra}: the API did not take it`);
+      notes.push(`${model}: ${thought} thinking tokens, prompt ${extra} larger`);
+      ctx.note(notes.at(-1)!);
+    }
+    if (notes.length === 0) throw new Skip('no model thought enough to measure');
     return notes.join('; ');
   },
 };

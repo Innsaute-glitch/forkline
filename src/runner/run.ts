@@ -4,7 +4,7 @@ import type { Config } from '../config.js';
 import { THINKING_SIGNAL } from '../constants.js';
 import { bridgeError } from '../errors.js';
 import { createLogger, type Logger } from '../logger.js';
-import type { BridgeErrorInfo, RoutePlan, RunEvent, TokenUsage, TranslatedRequest } from '../types.js';
+import type { BridgeErrorInfo, ReplyBlock, RoutePlan, RunEvent, TokenUsage, TranslatedRequest } from '../types.js';
 import { servedModelMatches } from './guard.js';
 import { buildPrompt, buildQueryOptions } from './options.js';
 import {
@@ -80,6 +80,26 @@ function toolsProblem(translated: TranslatedRequest, listed: readonly string[]):
   return null;
 }
 
+type StreamEvent = Extract<SDKMessage, { type: 'stream_event' }>['event'];
+type StartedBlock = Extract<StreamEvent, { type: 'content_block_start' }>['content_block'];
+type Delta = Extract<StreamEvent, { type: 'content_block_delta' }>['delta'];
+
+/** A block as it opens, for `onToolReply`. Null for kinds that Forkline's requests never get. */
+function replyBlock(block: StartedBlock): ReplyBlock | null {
+  if (block.type === 'thinking') return { type: 'thinking', thinking: block.thinking, signature: block.signature };
+  if (block.type === 'redacted_thinking') return { type: 'redacted_thinking', data: block.data };
+  if (block.type === 'text') return { type: 'text', text: block.text };
+  if (block.type === 'tool_use') return { type: 'tool_use', id: block.id, name: block.name, json: '' };
+  return null;
+}
+
+function addDelta(block: ReplyBlock | undefined, delta: Delta): void {
+  if (block?.type === 'thinking' && delta.type === 'thinking_delta') block.thinking += delta.thinking;
+  else if (block?.type === 'thinking' && delta.type === 'signature_delta') block.signature += delta.signature;
+  else if (block?.type === 'text' && delta.type === 'text_delta') block.text += delta.text;
+  else if (block?.type === 'tool_use' && delta.type === 'input_json_delta') block.json += delta.partial_json;
+}
+
 /**
  * Runs one request. Never retries. Ends with exactly one `finished` or
  * `error`, except when `signal` aborts: then it ends with no terminal event. `return()` stops the
@@ -126,6 +146,8 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
   let signalThinking = translated.params.stream && config.thinkingDisplay !== 'omitted';
   /** The tool call block being streamed. */
   let openCall: { block: number; index: number; empty: boolean } | null = null;
+  /** The reply so far, by the index the API gave each block. */
+  let reply: ReplyBlock[] = [];
   let query: Query | undefined;
 
   try {
@@ -175,6 +197,7 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
             break;
           }
           facts.sawMessageStart = true;
+          reply = [];
           facts.lastStopReason = null;
           if (!started) {
             started = true;
@@ -187,7 +210,10 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
           facts.lastStopReason = ev.delta.stop_reason ?? facts.lastStopReason;
         } else if (ev.type === 'message_stop') {
           if (facts.lastStopReason === null) facts.closedWithoutReason = true;
+          // Only a complete reply: a cut one has a call the client can't use.
+          if (facts.lastStopReason === 'tool_use') plan.onToolReply?.(reply.filter((block) => block !== undefined));
         } else if (ev.type === 'content_block_delta' && started) {
+          addDelta(reply[ev.index], ev.delta);
           if (ev.delta.type === 'thinking_delta') {
             if (ev.delta.thinking) yield { type: 'reasoning', text: ev.delta.thinking };
           } else if (ev.delta.type === 'text_delta') {
@@ -202,6 +228,8 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
             }
           }
         } else if (ev.type === 'content_block_start' && started) {
+          const block = replyBlock(ev.content_block);
+          if (block) reply[ev.index] = block;
           if (ev.content_block.type === 'tool_use') {
             facts.sawToolCall = true;
             openCall = { block: ev.index, index: toolCalls++, empty: true };

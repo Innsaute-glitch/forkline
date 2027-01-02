@@ -26,7 +26,7 @@ client ──► HTTP server ──► translator ──► router ──► run
 3. **Runner.** Starts Claude Code with its own tools, skills, MCP servers and settings files turned off, in an empty folder, with a restricted environment. It checks that the model that answered is the one requested, and maps failures to clear errors.
 4. **Stream mapper.** Turns the output into OpenAI chunks, streams reasoning as `delta.reasoning_content`, and enforces `stop` strings.
 
-Forkline rebuilds every request and stores no chats. Prompt caching works on content, so a rebuild that sends the same bytes gets the same cache hits a stored session would. Measured on a 17k-token synthetic chat with Haiku 5.5:
+Forkline rebuilds every request and stores no chats. The one thing it remembers from a reply is the model's thinking before a tool call, in memory only: see [Tools](#tools). Prompt caching works on content, so a rebuild that sends the same bytes gets the same cache hits a stored session would. Measured on a 17k-token synthetic chat with Haiku 5.5:
 
 | Action | Prompt read from cache |
 |---|---|
@@ -66,7 +66,8 @@ Forkline forwards what the client sent. Anything it has to change is listed in t
 | `tools-normalized` | The request has tools. Claude Code sorts them by name and reorders the top-level keys of each schema |
 | `tool-strict-dropped` | A tool had `strict: true`, which Claude Code drops |
 | `tool_choice-ignored` | `tool_choice` was not `auto`. The model still decides for itself |
-| `tool-results-note-added` | The request ended on tool results, so `[End of tool results]` was added after them |
+| `tool-results-note-added` | `[End of tool results]` was added after the tool results a request ended on. It stays there on later steps |
+| `thinking-restored` | The model's own thinking was put back in front of its earlier tool calls. See [Tools](#tools). It is added even with `adjustments` set to `reject` |
 | `max-tokens-capped` | `max_tokens` was above the model's limit and was lowered |
 | `effort-mapped` | A reasoning effort of `minimal` or `none` became `low` |
 | `thinking-signal-added` | Streamed replies only, unless `thinkingDisplay` is `omitted`: if the model thinks, one invisible zero-width space is sent as the first piece of reasoning, so the client can show that thinking has begun |
@@ -87,6 +88,10 @@ Forkline passes the client's own tools to the model and returns the calls. The c
 
 - Works on models with `"clientTools": true` in the config. On others, tools are ignored and reported, as before. The example config turns it on for the models it was tested with: Opus 5.6, 5.5 and 5, Sonnet 5.6, 5.5 and 5, and Haiku 5.5. It also needs the default `outputLimit` and `firstMessage`.
 - Each step of an agent is one request. In a test with 66 tools, about 95% of each later step was read from cache.
+- The model keeps its thinking between steps. Clients can't send it back in a form the API accepts, so Forkline holds the thinking of replies that call tools, in memory only, until it has gone unused for a day or Forkline restarts.
+  - The API ties thinking to everything before it. After an edit, or a change of system prompt, tools, model or effort, the thinking that came after that point is left out, and the chat goes on without it.
+  - A note that your client moves to the end on every step counts as such a change, so no thinking is kept then. Leave the note where it was, or, if its text never changes, put it in the system prompt.
+  - Thinking that is sent back counts as input tokens. The `thinkingRestored` field of each `request` log line says how many replies got theirs back.
 - Tool calls and results in the history are passed on as real ones. Every call must be answered by the `tool` messages directly after it.
 - A tool Claude Code would damage or drop is a 400 that names it: a description over 4096 characters, a schema without `"type": "object"` at the root or with `anyOf`, `oneOf` or `allOf` there, or a repeated name.
 - `tool_choice` has no effect.

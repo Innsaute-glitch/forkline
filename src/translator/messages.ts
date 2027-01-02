@@ -267,11 +267,24 @@ export function splitMessages(raw: unknown, firstMessage: 'seeded' | 'plain', to
   const landsAfterLive = firstMessage === 'seeded' && !history.some((item) => item.role !== 'system');
   if (history[0]?.role === 'system' && !landsAfterLive) adjustments.add(ADJUSTMENT.systemPositionChanged);
 
+  // An earlier step ended on tool results too, so the model had the note there. It stays: without it each
+  // step changes the message before it, which costs the cache and makes the thinking after it invalid.
+  const withNotes: HistoryItem[] = [];
+  let results = false;
+  for (const item of history) {
+    if (results && item.role === 'assistant') {
+      withNotes.push({ role: 'user', content: TOOL_RESULTS_NOTE });
+      adjustments.add(ADJUSTMENT.toolResultsNoteAdded);
+    }
+    if (item.role !== 'system') results = item.role === 'tool';
+    withNotes.push(item);
+  }
+
   return {
     ok: true,
     value: {
       systemTexts: messages.slice(0, firstNonSystem).map((message) => message.content as string),
-      history,
+      history: withNotes,
       livePrompt: { role: 'user', content: live.content },
       adjustments: [...adjustments],
       cacheMarkers,

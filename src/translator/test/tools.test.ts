@@ -118,6 +118,16 @@ describe('tool history', () => {
     expect(value.adjustments).not.toContain('trailing-system-moved');
   });
 
+  it('keeps the note of earlier steps, where the model had it, and only there', () => {
+    const note = { role: 'user', content: TOOL_RESULTS_NOTE };
+    const value = ok(req([user('Q'), calls('a'), result('a'), { role: 'system', content: 'Lore' }, calls('b'), result('b'), user('Stop.'), calls('c'), result('c'), { role: 'assistant', content: 'Done.' }, user('Next')]));
+    expect(value.history.map((item) => (item.role === 'user' && item.content === note.content ? 'note' : item.role))).toEqual([
+      'user', 'assistant', 'tool', 'system', 'note', 'assistant', 'tool', 'user', 'assistant', 'tool', 'note', 'assistant',
+    ]);
+    expect(value.adjustments).toContain('tool-results-note-added');
+    expect(value.adjustments).not.toContain('system-position-changed');
+  });
+
   it('uses a user message after the results as the live one, with no note', () => {
     const value = ok(req([user('Q'), calls('a'), result('a'), user('Next')]));
     expect(value.livePrompt.content).toBe('Next');

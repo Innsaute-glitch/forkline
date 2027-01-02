@@ -14,6 +14,7 @@
   "constants.ADJUSTMENT.reasoningReplayIgnored": "\"reasoning-replay-ignored\"",
   "constants.ADJUSTMENT.systemHeaderAdded": "\"system-header-added\"",
   "constants.ADJUSTMENT.systemPositionChanged": "\"system-position-changed\"",
+  "constants.ADJUSTMENT.thinkingRestored": "\"thinking-restored\"",
   "constants.ADJUSTMENT.thinkingSignalAdded": "\"thinking-signal-added\"",
   "constants.ADJUSTMENT.toolResultsNoteAdded": "\"tool-results-note-added\"",
   "constants.ADJUSTMENT.toolsIgnored": "\"tools-ignored\"",

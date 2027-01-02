@@ -177,4 +177,35 @@ describe('an agent step that ends on tool results, through every layer', () => {
     expect(res.body).toContain('"finish_reason":"tool_calls"');
     expect(res.body.endsWith(SSE_DONE)).toBe(true);
   });
+
+  it('puts the thinking of a step back on the next one, and reports it', async () => {
+    const config = toolsConfig();
+    const contents: unknown[] = [];
+    const app = buildServer({
+      config,
+      log,
+      router: createRouter(config),
+      run: ({ plan }) =>
+        (async function* (): AsyncGenerator<RunEvent> {
+          const entries = (await plan.sessionStore.load({ projectKey: '', sessionId: plan.sessionId }))!;
+          contents.push((entries[1]?.message as { content: unknown } | undefined)?.content);
+          yield { type: 'started', sessionId: 's', model: 'claude-haiku-5-5' };
+          plan.onToolReply!([{ type: 'thinking', thinking: 'Plan', signature: 'SIG' }, { type: 'tool_use', id: 'c1', name: 'read', json: '' }]);
+          yield { type: 'tool-call', index: 0, id: 'c1', name: 'read' };
+          yield { type: 'finished', sessionId: 's', finishReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } };
+        })(),
+    });
+    const ask = async (messages: ChatRequest['messages']): Promise<string> => {
+      const payload: ChatRequest = { model: 'claude-haiku-5-5', messages, tools: [{ type: 'function', function: { name: 'read', description: 'Reads.', parameters: { type: 'object', properties: {} } } }] };
+      const res = await app.inject({ method: 'POST', url: CHAT_PATH, headers: { authorization: `Bearer ${TEST_ENV.FORKLINE_API_KEY}`, 'content-type': 'application/json' }, payload: JSON.stringify(payload) });
+      expect(res.statusCode).toBe(200);
+      return String(res.headers[ADJUSTMENT_HEADER.toLowerCase()]);
+    };
+    const question = { role: 'user', content: 'Read the card.' };
+    expect(await ask([question])).not.toContain('thinking-restored');
+    const call = { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{}' } }] };
+    expect(await ask([question, call, { role: 'tool', tool_call_id: 'c1', content: 'CARD' }])).toContain('thinking-restored');
+    await app.close();
+    expect(contents[1]).toEqual([{ type: 'thinking', thinking: 'Plan', signature: 'SIG' }, { type: 'tool_use', id: 'c1', name: 'read', input: {} }]);
+  });
 });

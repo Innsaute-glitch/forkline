@@ -13,6 +13,8 @@ export interface RequestLogFields {
   cacheSplit: number | null;
   /** Where the request first differs from the closest one of the last hour: a place, never content. */
   firstChange: string | null;
+  /** How many earlier replies got their thinking back. */
+  thinkingRestored: number;
   status: number;
   adjustments: string[];
   durationMs: number;

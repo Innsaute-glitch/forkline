@@ -6,7 +6,7 @@ Read this first if you are a new session or a new agent. It should be enough to 
 
 ## Current state
 
-Last updated 2026-12-27.
+Last updated 2027-01-02.
 
 - **Status:** v0 is finished. A real phone test through Lumiverse on Sonnet 5.5 passed (edits, regenerations, continue, stop mid-reply, reasoning display, cache reads, system prompt changes), but on engine 0.3.318, and it has not been repeated. Lumiverse and LumiAgent have not been tried since client tools and the simplification.
 - **Simplification (2026-12-22):** contract version 13, merged into `main`. Every chat takes one route and Claude Code's added text is switched off with two env variables. 378 unit tests, the 8 live tests and all 23 regression checks passed (13 models served; the 3 Fable models skipped for credits). Check 2 (Haiku quoting its own first reply) misses now and then on identical requests: that is the model. Old config files still load.
@@ -14,6 +14,7 @@ Last updated 2026-12-27.
 - **Effort and thinking tokens (2026-12-27):** contract version 15. `reasoning: { effort }`, which Lumiverse sends, sets the effort. Thinking tokens go out as `reasoning_tokens`. Checked live on Haiku.
 - **Five improvements (2026-12-27):** contract version 16: broken replies end as errors, no side traffic, a thinking signal, an immediate stop, and nothing deleted from the config folder but `forkline-tmp`. The gate, the seam tests and all 24 regression checks passed on 2026-12-27 (13 models served; the 3 Fable models need credits).
 - **First change and short history cache (2026-12-27):** contract version 17. The log field `firstChange` says where a request first differs from the closest earlier one. The start flag `--short-history-cache` (off by default) caches the chat for 5 minutes instead of an hour. The gate and checks 19, 24 and 25 passed.
+- **Thinking between tool steps (2027-01-02):** contract version 18, on the branch `claude/funny-noether-u3h95z`, not merged. A reply that calls tools gets its signed thinking back on later steps. The gate and checks 14 and 20 passed, and 13 agent loops ran through the real Claude Code against a fake API that checks signatures as Anthropic documents. **Not yet run against the real API:** run `npm run regression -- --only 26` before merging.
 - **Improvement research (2026-12-27):** `docs/improvements.md` has what was built, what is left, and what was dropped, with evidence.
 - **Own entrypoint label:** start flag `--own-label`, off by default. See Open items.
 - **Wave tooling:** `check`, `check:seams`, `check:scope` and the contract snapshot, in `tools/check/`. Baseline tag `scope-base` is local, at the simplification merge.
@@ -68,7 +69,7 @@ If those files exist, add new findings to `plan-brief.md` as well as here. If th
 |---|---|
 | `src/translator/` | Request to `TranslatedRequest`: system split, trailing system move, blank handling, parameters, tools and tool history (`tools.ts`), adjustments. Pure |
 | `src/transcript/` | `buildEntries` (history to transcript entries) and `buildLiveEntry` (the live message as the last entry). Pure |
-| `src/router/` | Stores the chat in a per-request in-memory store. Case E, or D and A with `firstMessage: "plain"` |
+| `src/router/` | Stores the chat in a per-request in-memory store, and remembers the thinking of tool steps (`thinking-memory.ts`). Case E, or D and A with `firstMessage: "plain"` |
 | `src/runner/` | `run()`, the immediate stop (`stop-process.ts`), query options, the server that lists the client's tools (`client-tools.ts`), env allow-list, model guard, outcome mapping, rate limits, the private temp folder (`temp-files.ts`) |
 | `src/stream/` | SSE and JSON output, stop scanner. No I/O |
 | `src/http/` | Fastify server, bearer check, limiter, the request flow |
@@ -154,6 +155,14 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 - A request ending on tool results has `TOOL_RESULTS_NOTE` as the live message. Some text there can't be avoided, and it must be visible: with a zero-width character Haiku called the message blank in 12 of 20 replies, with the note in 0 of 20.
 - Keep the last non-null `stop_reason`: after a cut inside a call a second `message_delta` carries null.
 - The SDK's own way to hand a call back, a `PreToolUse` hook answering `defer`, works too, but a cut reply still needs the budget, so it would only add code.
+
+**Thinking between tool steps** (`src/router/thinking-memory.ts`, contract version 18). The runner hands a complete reply that calls tools to `plan.onToolReply`; the router puts its blocks back when the calls come back.
+- The API signs each thinking block for the system prompt, tools and messages before it, and refuses it (400) when any of that changed. So a block goes back only when a hash of all that is the same. The hash also has the model, the effort (Claude Code writes it into a message) and the cache split (it decides how many blocks the system prompt has).
+- The blocks sent must be an unbroken run: the oldest may be missing, none in between. Each remembers which one came before it.
+- `TOOL_RESULTS_NOTE` stays in the history after every step that ended on tool results. It used to vanish on the next step, which changed the message before the thinking, and cost the cache there too.
+- If the API refuses a block anyway, Claude Code sends the request again without any thinking (offline, 2 of 2, 0.4 s). Nothing shows that, so a good reply proves nothing: check 26 compares prompt sizes.
+- Only replies that call tools are kept, for a day since last use and at most 20 million characters. It is the one place that holds chat content between requests: memory only, never logged.
+- A note the client moves to the end on each step leaves no thinking to keep. That can't be solved without changing what the client sent.
 
 **Subprocess environment** is an allow-list: `PATH`, `HOME`, `LANG`, `TZ` and what Forkline sets (`src/runner/env.ts`). The ones that were there before the simplification were taken away in turn on 2026-12-22, and none is safe to drop: some change the request, and the rest have effects a local capture can't show. Not in Claude Code's docs: `CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO`, `CLAUDE_CODE_DISABLE_CURRENT_DATE`, `CLAUDE_CODE_DISABLE_REFUSAL_RETRY` and `CLAUDE_CODE_ENTRYPOINT`. The SDK's `env` option replaces the environment rather than merging it. Nothing named `FORKLINE_*` or `ANTHROPIC_*` may reach it.
 
@@ -268,7 +277,7 @@ Don't reopen these without new evidence.
 3. Run `npm run regression`. Check 14 fails if the injected text returns, check 6 if caching changes, and check 11 if the injected text grows.
 4. If check 11 changed for an understood reason, run `--record-baseline`.
 5. A new model needs `maxOutputTokens` in config, plus `foldsSystemMessages` if Claude Code folds its system messages, and `clientTools` once it is tested with tools.
-6. Config fallbacks: if check 17 fails or chats get no reply (the stored live message), set `firstMessage: "plain"`, which also turns client tools off. If check 18 fails or every request ends in an error (the budget ending), set `outputLimit: "continue"`. If check 19 fails, start without `--own-label`. If check 23 fails, chats are being left on disk. If check 25 fails, start without `--short-history-cache`. If check 24 fails, start with `--manual-dynamic-cache` and send no marker: then nothing is split. Then fix the cause.
+6. Config fallbacks: if check 17 fails or chats get no reply (the stored live message), set `firstMessage: "plain"`, which also turns client tools off. If check 18 fails or every request ends in an error (the budget ending), set `outputLimit: "continue"`. If check 19 fails, start without `--own-label`. If check 23 fails, chats are being left on disk. If check 25 fails, start without `--short-history-cache`. If check 26 fails, tool steps go on without their thinking, as before contract version 18. If check 24 fails, start with `--manual-dynamic-cache` and send no marker: then nothing is split. Then fix the cause.
 7. If check 14 fails, see "If Anthropic closes the injected-text workaround" in `docs/task-5-store-design.md`. A store is not the fix.
 
 ## Working style

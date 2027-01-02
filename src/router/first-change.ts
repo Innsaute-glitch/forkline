@@ -16,7 +16,7 @@ interface Part {
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('base64').slice(0, 22);
 
 /** The chat in the order the model gets it: a system message directly before a user message lands after it. */
-function inRequestOrder(history: readonly HistoryItem[], livePrompt: ChatItem): HistoryItem[] {
+export function inRequestOrder(history: readonly HistoryItem[], livePrompt: ChatItem): HistoryItem[] {
   const ordered: HistoryItem[] = [];
   let held: HistoryItem[] = [];
   for (const item of [...history, livePrompt]) {

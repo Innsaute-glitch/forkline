@@ -25,7 +25,7 @@ const stop = (index: number) => ev({ type: 'content_block_stop', index });
 const end = (stop_reason: string | null) => ev({ type: 'message_delta', delta: { stop_reason }, usage: { output_tokens: 9 } });
 const budget: Msg = { type: 'result', subtype: 'error_max_budget_usd', is_error: true, stop_reason: null, errors: ['Reached maximum budget'], usage: {}, modelUsage: { [MODEL]: { inputTokens: 2, outputTokens: 9, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } };
 
-async function events(script: Msg[], t = translated()): Promise<{ events: RunEvent[]; read: number }> {
+async function events(script: Msg[], t = translated(), onToolReply?: RoutePlan['onToolReply']): Promise<{ events: RunEvent[]; read: number }> {
   let read = 0;
   const queryFn = () => {
     const generator = (async function* () {
@@ -37,7 +37,7 @@ async function events(script: Msg[], t = translated()): Promise<{ events: RunEve
     return Object.assign(generator, { close: () => {} }) as unknown as Query;
   };
   const signal = new AbortController().signal;
-  return { events: await collect(run({ translated: t, plan, config: toolsConfig(), signal }, queryFn)), read };
+  return { events: await collect(run({ translated: t, plan: { ...plan, onToolReply }, config: toolsConfig(), signal }, queryFn)), read };
 }
 
 describe('tool calls in the run loop', () => {
@@ -56,6 +56,31 @@ describe('tool calls in the run loop', () => {
       { type: 'tool-arguments', index: 1, json: '{}' },
       { type: 'finished', sessionId: 'sid', finishReason: 'tool_calls', usage: { inputTokens: 2, outputTokens: 9, cacheReadTokens: 0, cacheWriteTokens: 0 } },
     ]);
+  });
+
+  it('hands over a complete reply with its signed thinking, before the run ends', async () => {
+    const delta = (index: number, value: Msg) => ev({ type: 'content_block_delta', index, delta: value });
+    const script = [
+      init(['read', 'roll']), start,
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }),
+      delta(0, { type: 'thinking_delta', thinking: 'Pl' }), delta(0, { type: 'thinking_delta', thinking: 'an' }), delta(0, { type: 'signature_delta', signature: 'SIG' }), stop(0),
+      ev({ type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: 'DATA' } }), stop(1),
+      ev({ type: 'content_block_start', index: 2, content_block: { type: 'text', text: '' } }), delta(2, { type: 'text_delta', text: 'Looking.' }), stop(2),
+      open(3, 'a', 'read'), json(3, '{"name":'), json(3, '"x"}'), stop(3),
+    ];
+    const close = ev({ type: 'message_stop' });
+    const replies: unknown[] = [];
+    const { events: got } = await events([...script, end('tool_use'), close, budget], translated(), (blocks) => replies.push(blocks));
+    expect(replies).toEqual([[
+      { type: 'thinking', thinking: 'Plan', signature: 'SIG' },
+      { type: 'redacted_thinking', data: 'DATA' },
+      { type: 'text', text: 'Looking.' },
+      { type: 'tool_use', id: 'a', name: 'read', json: '{"name":"x"}' },
+    ]]);
+    // The signature is for Claude alone.
+    expect(JSON.stringify(got)).not.toContain('SIG');
+    await events([...script, end('max_tokens'), close, budget], translated(), (blocks) => replies.push(blocks));
+    expect(replies).toHaveLength(1);
   });
 
   it('a cut inside a call is length, although a second delta has no reason', async () => {

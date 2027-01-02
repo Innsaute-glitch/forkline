@@ -26,6 +26,8 @@ export const ADJUSTMENT = {
   toolResultsNoteAdded: 'tool-results-note-added',
   /** `THINKING_SIGNAL` is sent when the model starts to think. */
   thinkingSignalAdded: 'thinking-signal-added',
+  /** The model's own thinking was put back on earlier replies that call tools. */
+  thinkingRestored: 'thinking-restored',
 } as const;
 
 /** Adjustment name for a request field Forkline accepts but cannot apply. */

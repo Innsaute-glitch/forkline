@@ -156,7 +156,7 @@ const SHAPES: [string, OpenAIMessage[], boolean, string[]][] = [
   ['two user messages in a row', [user('U1'), user('U2')], false, ['user:U1\n\nU2']],
   ['an empty reply', [user('U1'), assistant(''), user('U2')], false, ['user:U1\n\nU2']],
   ['an image', [user('U1'), assistant('A1'), { role: 'user', content: [{ type: 'text', text: 'U2' }, { type: 'image_url', image_url: { url: PIXEL } }] }], false, ['user:U1', 'assistant:A1', 'user:U2\n[image]']],
-  ['tools, a later turn', [user('U1'), CALL, { role: 'tool', tool_call_id: 'c1', content: 'R1' }, assistant('A2'), user('U2')], true, ['user:U1', 'assistant:[tool_use]', 'user:[tool_result]', 'assistant:A2', 'user:U2']],
+  ['tools, a later turn', [user('U1'), CALL, { role: 'tool', tool_call_id: 'c1', content: 'R1' }, assistant('A2'), user('U2')], true, ['user:U1', 'assistant:[tool_use]', `user:[tool_result]\n${TOOL_RESULTS_NOTE}`, 'assistant:A2', 'user:U2']],
   ['tools, a step', [user('U1'), CALL, { role: 'tool', tool_call_id: 'c1', content: 'R1' }], true, ['user:U1', 'assistant:[tool_use]', `user:[tool_result]\n${TOOL_RESULTS_NOTE}`]],
 ];
 

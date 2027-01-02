@@ -85,6 +85,7 @@ export function createChatHandler(deps: ChatDeps) {
       routeCase: null,
       cacheSplit: null,
       firstChange: null,
+      thinkingRestored: 0,
       status: 0,
       adjustments: [],
       durationMs: 0,
@@ -179,6 +180,12 @@ export function createChatHandler(deps: ChatDeps) {
       rec.routeCase = plan.case;
       rec.cacheSplit = plan.cacheSplit ?? null;
       rec.firstChange = plan.firstChange ?? null;
+      rec.thinkingRestored = plan.thinkingRestored ?? 0;
+      if (rec.thinkingRestored > 0) {
+        rec.adjustments = [...rec.adjustments, ADJUSTMENT.thinkingRestored].sort();
+        adjustmentsValue = adjustmentsHeader(rec.adjustments);
+        reply.header(ADJUSTMENT_HEADER, adjustmentsValue);
+      }
       if (clientGone) return sendNothing();
 
       // ---- Step 4: run, and look at the first event before sending anything ----

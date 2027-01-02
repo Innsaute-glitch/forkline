@@ -127,6 +127,18 @@ export interface ErrorBody {
 
 // ---- Router ----
 
+/** Thinking as the API sent it. The signature, or the encrypted data, is what the API reads back. */
+export type ThinkingBlock =
+  | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'redacted_thinking'; data: string };
+
+/** One block of a reply, in the order the model wrote them. */
+export type ReplyBlock =
+  | ThinkingBlock
+  | { type: 'text'; text: string }
+  /** `json` is the call's arguments as streamed; empty for none. */
+  | { type: 'tool_use'; id: string; name: string; json: string };
+
 /**
  * How the chat reaches Claude Code. E: all of it stored, the live message last. D and A are the
  * `firstMessage: "plain"` fallback, with the live message sent as a prompt: D after a stored
@@ -143,6 +155,10 @@ export interface RoutePlan {
   cacheSplit?: number;
   /** For the log: where this request first differs from an earlier one (src/router/first-change.ts). */
   firstChange?: string | null;
+  /** How many earlier replies in the chat got their thinking back. */
+  thinkingRestored?: number;
+  /** The runner hands over a complete reply that calls tools, before the client hears that it ended. */
+  onToolReply?: (blocks: ReplyBlock[]) => void;
 }
 
 export interface Router {

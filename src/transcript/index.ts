@@ -1,6 +1,6 @@
 // Transcript entries for a chat rebuilt from the client's request.
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import type { ChatItem, HistoryItem, MessageContent } from '../types.js';
+import type { ChatItem, HistoryItem, MessageContent, ReplyBlock } from '../types.js';
 
 export interface EntryContext {
   sessionId: string;
@@ -37,8 +37,15 @@ function assistantText(content: MessageContent): string {
   return content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 
-/** Turns history into chained transcript entries. Pure given `ctx`. */
-export function buildEntries(history: HistoryItem[], ctx: EntryContext): SessionStoreEntry[] {
+/**
+ * Turns history into chained transcript entries. Pure given `ctx`. `thinking` has the full blocks of the
+ * replies that get their thinking back.
+ */
+export function buildEntries(
+  history: HistoryItem[],
+  ctx: EntryContext,
+  thinking: ReadonlyMap<HistoryItem, ReplyBlock[]> = new Map(),
+): SessionStoreEntry[] {
   const entries: SessionStoreEntry[] = [];
   let parentUuid: string | null = null;
   /** Blocks of the open tool-result entry: results of one reply share one user message. */
@@ -64,6 +71,7 @@ export function buildEntries(history: HistoryItem[], ctx: EntryContext): Session
     } else if (item.role === 'assistant') {
       const text = { type: 'text', text: assistantText(item.content) };
       const calls = (item.toolCalls ?? []).map((call) => ({ type: 'tool_use', ...call }));
+      const whole = thinking.get(item)?.map((block) => (block.type === 'tool_use' ? calls.find((call) => call.id === block.id)! : block));
       entries.push({
         ...base,
         type: 'assistant',
@@ -73,7 +81,7 @@ export function buildEntries(history: HistoryItem[], ctx: EntryContext): Session
           role: 'assistant',
           model: ctx.model,
           // The API refuses a blank text block, and a reply that only calls tools has none.
-          content: calls.length > 0 && text.text.trim() === '' ? calls : [text, ...calls],
+          content: whole ?? (calls.length > 0 && text.text.trim() === '' ? calls : [text, ...calls]),
           stop_reason: calls.length > 0 ? 'tool_use' : 'end_turn',
           stop_sequence: null,
           usage: { input_tokens: 0, output_tokens: 0 },
