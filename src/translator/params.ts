@@ -16,9 +16,12 @@ const EFFORT_ALIASES: readonly string[] = ['minimal', 'none'];
 /** `null` counts as unset everywhere. */
 const isSet = (value: unknown): boolean => value !== undefined && value !== null;
 
-/** Exactly `{ "type": "text" }`: it asks for what happens anyway, so it is accepted and not reported. */
-const isPlainText = (value: unknown): boolean =>
-  typeof value === 'object' && value !== null && Object.keys(value).length === 1 && (value as { type?: unknown }).type === 'text';
+/** `{ "type": "text" }` with nothing else set: it asks for what happens anyway, so it is accepted and not reported. */
+function isPlainText(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { type, ...rest } = value as Record<string, unknown>;
+  return type === 'text' && !Object.values(rest).some(isSet);
+}
 
 export interface ResolvedParams {
   responseModel: string;

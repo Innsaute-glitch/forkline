@@ -39,8 +39,8 @@ describe('FB-1', () => {
     expect(result.ok && result.value.adjustments).toContain('image-type-corrected');
   });
 
-  it('accepts response_format "text" with no adjustment', () => {
-    const result = translate(chat({ response_format: { type: 'text' } }), goldenConfig());
+  it.each([{ type: 'text' }, { type: 'text', json_schema: null }])('accepts response_format %j with no adjustment', (value) => {
+    const result = translate(chat({ response_format: value }), goldenConfig());
     expect(result.ok && result.value.adjustments).toEqual(['environment-block-replaced', 'system-header-added']);
   });
 
