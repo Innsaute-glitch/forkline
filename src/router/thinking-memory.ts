@@ -5,7 +5,7 @@
 // exactly what stood before it, so it goes back only when that is unchanged: after an edit, a changed
 // system prompt or a note that moved, it is left out. If the API refuses a block all the same, Claude
 // Code sends the request once more without any thinking.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ChatItem, HistoryItem, MessageContent, ReplyBlock, ThinkingBlock, TranslatedRequest } from '../types.js';
 import type { Split } from './cache-split.js';
@@ -16,9 +16,11 @@ const KEEP_MS = 24 * 60 * 60 * 1000;
 const MAX_SIZE = 20_000_000;
 
 interface Kept {
+  /** Its own, also when another chat got the same reply in the same place. */
+  key: string;
   /** Hash of everything the model had before this reply. */
   before: string;
-  /** Id of the reply whose thinking was the last one in that request, or null for none. */
+  /** Key of the reply whose thinking was the last one in that request, or null for none. */
   previous: string | null;
   /** How that request's system prompt was split: the thinking is signed for its blocks. */
   split: number | undefined;
@@ -117,7 +119,7 @@ export function createThinkingMemory({ now = Date.now, maxSize = MAX_SIZE, allRe
 
     // The API wants an unbroken run: the oldest may be missing, but none in between. The request has one split.
     let first = Math.max(usable.length - 1, 0);
-    while (first > 0 && usable[first]!.kept.previous === usable[first - 1]!.id && usable[first]!.kept.split === usable[first - 1]!.kept.split) first--;
+    while (first > 0 && usable[first]!.kept.previous === usable[first - 1]!.kept.key && usable[first]!.kept.split === usable[first - 1]!.kept.split) first--;
     const run = usable.slice(first);
     for (const { id, kept } of run) {
       kept.usedAt = now();
@@ -133,8 +135,13 @@ export function createThinkingMemory({ now = Date.now, maxSize = MAX_SIZE, allRe
         if (call === undefined && !everyReply) return;
         const id = idOf(call, textOf(blocks), before);
         if (id === null || !blocks.some(isThinking)) return;
+        const previous = run.at(-1)?.kept.key ?? null;
+        const old = replies.get(id);
+        // Another chat got the same reply to the same messages. Its thinking fits here as well, and that chat
+        // may have steps that were signed after it.
+        if (old && old.before === before && old.previous === previous && old.split === split) return;
         drop(id);
-        const kept: Kept = { before, previous: run.at(-1)?.id ?? null, split, blocks, size: JSON.stringify(blocks).length, usedAt: now() };
+        const kept: Kept = { key: randomUUID(), before, previous, split, blocks, size: JSON.stringify(blocks).length, usedAt: now() };
         replies.set(id, kept);
         size += kept.size;
         for (const oldest of replies.keys()) {

@@ -181,9 +181,10 @@ const signedPart = (body: CapturedBody, messages: number): string =>
 
 /**
  * Live. Claude Code quietly drops thinking that the API refuses, so a good reply proves nothing: the
- * prompt has to be larger than the same one without the thinking.
+ * prompt has to be larger than the same one without the thinking. `next` returns null for a reply that
+ * does not lead to the case being measured.
  */
-async function measure(ctx: Ctx, config: Config, question: string, next: (first: Step) => OpenAIMessage[]): Promise<string[]> {
+async function measure(ctx: Ctx, config: Config, question: string, next: (first: Step, model: string) => OpenAIMessage[] | null): Promise<string[]> {
   const notes: string[] = [];
   const size = ({ usage }: Step): number => (usage ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : 0);
   for (const model of [HAIKU, ...THINKERS]) {
@@ -192,13 +193,18 @@ async function measure(ctx: Ctx, config: Config, question: string, next: (first:
     const options = { model, effort: 'high', extra: { tools: [READ] } };
     const router = routerFor(ctx, config);
     const first = await step(ctx, translateChat(ctx, messages, options), router);
+    const reply = next(first, model);
+    if (!reply) {
+      ctx.note(`${model}: not the kind of reply this check needs, nothing to measure`);
+      continue;
+    }
     const thought = first.usage?.thinkingTokens ?? 0;
     // The two prompts differ in the thinking alone, so a few tokens are enough to tell.
     if (thought < 10) {
       ctx.note(`${model}: only ${thought} thinking tokens, nothing to measure`);
       continue;
     }
-    const t = translateChat(ctx, [...messages, ...next(first)], options);
+    const t = translateChat(ctx, [...messages, ...reply], options);
     const extra = size(await step(ctx, t, expected(ctx, router, routerFor(ctx)))) - size(await step(ctx, t));
     assert(extra > thought / 2, `${model}: ${thought} tokens of thinking, but the prompt grew by ${extra}: the API did not take it`);
     notes.push(`${model}: ${thought} thinking tokens, prompt ${extra} larger`);
@@ -233,8 +239,8 @@ export const check26: Check = {
       chat.push(callMessage([{ id, name: 'read_file', args: '{"name":"a.txt"}' }]), resultMessage(id, 'RESULT'));
     }
 
-    const notes = await measure(ctx, ctx.config, PUZZLE, (first) => {
-      assert(first.calls[0], `no call: ${quote(first.text)}`);
+    const notes = await measure(ctx, ctx.config, PUZZLE, (first, model) => {
+      assert(first.calls[0], `${model} made no call: ${quote(first.text)}`);
       return [callMessage(first.calls, first.text), ...first.calls.map((c) => resultMessage(c.id, 'The kettle is copper.'))];
     });
     if (notes.length === 0) throw new Skip('no model thought enough to measure');
@@ -250,7 +256,8 @@ export const check27: Check = {
     needsTools(ctx);
     const question = `${PUZZLE} Do not read anything yet: say which file it is, and ask me if you may start.`;
     const notes = await measure(ctx, { ...ctx.config, keepAllThinking: true }, question, (first) => {
-      assert(first.calls.length === 0 && first.text.trim() !== '', 'the model called a tool instead of asking first');
+      // A model that reads the file at once says nothing about the flag.
+      if (first.calls.length > 0 || first.text.trim() === '') return null;
       return [{ role: 'assistant', content: first.text }, user('Yes, go on.')];
     });
     if (notes.length === 0) throw new Skip('no model thought enough to measure');

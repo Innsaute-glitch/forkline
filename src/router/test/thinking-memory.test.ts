@@ -182,6 +182,26 @@ describe('with allReplies', () => {
     expect(signatures(recall, req(told('Second plan.')))).toEqual(['second']);
   });
 
+  it('keeps a chat intact when another one gets the same reply in the same place', () => {
+    const recall = planned();
+    recall(req(told())).remember([think('1'), use('c1')], undefined);
+    recall(req(START)).remember([think('other chat'), plan[1]!], undefined);
+    expect(signatures(recall, req([...told(), call('c1'), result('c1')]))).toEqual(['plan', '1']);
+  });
+
+  it('never puts a step behind other thinking than it was made with', () => {
+    const recall = planned();
+    const ready = [...told(), { role: 'assistant', content: 'Ready.' }, user('Go on.')];
+    const readyReply = (text: string): ReplyBlock[] => [think(text), { type: 'text', text: 'Ready.' }];
+    recall(req(told())).remember(readyReply('ready'), undefined);
+    recall(req(ready)).remember([think('1'), use('c1')], undefined);
+    const after = req([...ready, call('c1'), result('c1')]);
+    expect(signatures(recall, after)).toEqual(['plan', 'ready', '1']);
+    // The same reply in the same place, made without the plan's thinking (no kept reply has split 9).
+    recall(req(told()), { at: 9 }).remember(readyReply('other'), undefined);
+    expect(signatures(recall, after)).toEqual(['1']);
+  });
+
   it('remembers nothing for a reply with no text and no call', () => {
     const recall = createThinkingMemory({ allReplies: true });
     recall(req(START)).remember([think('1')], undefined);
