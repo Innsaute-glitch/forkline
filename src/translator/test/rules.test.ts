@@ -418,8 +418,9 @@ describe('top-level fields', () => {
     expect(bad(base({ n: '1' })).status).toBe(400);
   });
 
-  it('rejects response_format', () => {
-    expect(bad(base({ response_format: { type: 'text' } })).status).toBe(400);
+  it('accepts response_format "text" and rejects every other one', () => {
+    expect(ok(base({ response_format: { type: 'text' } })).adjustments).toEqual(ok(base()).adjustments);
+    expect(bad(base({ response_format: { type: 'json_object' } })).status).toBe(400);
   });
 
   it('stream must be a boolean', () => {

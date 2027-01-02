@@ -14,6 +14,8 @@ export const ADJUSTMENT = {
   messageNameIgnored: 'message-name-ignored',
   /** An image's `detail`, unless it is "auto", which is what happens anyway. */
   imageDetailIgnored: 'image-detail-ignored',
+  /** An image labelled `image/jpg` was sent on as `image/jpeg`, with the data unchanged. */
+  imageTypeCorrected: 'image-type-corrected',
   environmentBlockReplaced: 'environment-block-replaced',
   systemPositionChanged: 'system-position-changed',
   continueNudgeAsUser: 'continue-nudge-as-user',
