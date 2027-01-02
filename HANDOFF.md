@@ -161,7 +161,7 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 - The blocks sent must be an unbroken run: the oldest may be missing, none in between. Each remembers which one came before it.
 - `TOOL_RESULTS_NOTE` stays in the history after every step that ended on tool results. It used to vanish on the next step, which changed the message before the thinking, and cost the cache there too.
 - If the API refuses a block anyway, Claude Code sends the request again without any thinking (offline, 2 of 2, 0.4 s). Nothing shows that, not even the raw SDK messages, so a good reply proves nothing: check 26 compares prompt sizes. The refused block stays in the memory, so each later step would be refused once too, and `thinking-restored` only means that it was sent.
-- The automatic split remembers a request's system texts for a day (`KEEP_MS`), not the cache's hour. Otherwise a pause could change the split and lose the thinking.
+- In a chat with tool steps the automatic split is remembered for a day (`KEEP_MS`), not the cache's hour. Otherwise a pause could change the split and lose the thinking.
 - Only replies that call tools are kept, with their text and arguments, for a day since last use and at most 20 million characters. Old ones go when the next request comes in. It is the one place that holds chat content between requests: memory only, never logged.
 - A note the client moves to the end on each step leaves no thinking to keep. That can't be solved without changing what the client sent.
 
@@ -171,7 +171,7 @@ npm run setup:worktree                  # first, in a fresh git worktree: links 
 
 **Own label** (`--own-label`, `config.ownLabel`, off by default) sets `CLAUDE_CODE_ENTRYPOINT=forkline`; off, the SDK sets `sdk-ts`. Nothing else in the request changes. Under the label Claude Code makes two empty folders per run in the temp folder; they stay until the next start or stop. `main.ts` refuses unknown start arguments.
 
-**Cache split.** `src/router/cache-split.ts` picks how many leading system texts to cache on their own, the router puts that number in `RoutePlan.cacheSplit`, and `buildQueryOptions` places the SDK's marker there. It compares hashes with every request of the last hour (at most 200 different system prompts; the same texts are recognised for a day), whatever chat they belong to:
+**Cache split.** `src/router/cache-split.ts` picks how many leading system texts to cache on their own, the router puts that number in `RoutePlan.cacheSplit`, and `buildQueryOptions` places the SDK's marker there. It compares hashes with every request of the last hour (at most 200 different system prompts; in a chat with tool steps the same texts are recognised for a day), whatever chat they belong to:
 - The same texts as an earlier request go out with the same split, because the cache only fits a prompt that is cut the same way. Measured on Haiku: the same text split and then unsplit, or the other way round, read 0. So did a split prompt after an unsplit one that ended where the split is.
 - Otherwise it takes the longest beginning that an earlier split left in the cache. With none, it takes the longest one it shares with an earlier request, since all is written anyway.
 - A longer beginning is taken instead once the requests that shared it would together have saved what writing it once more costs. So a large steady part joins after a request or two, and a small one later.

@@ -32,7 +32,8 @@ export function createCacheSplitter(now: () => number = Date.now): (translated: 
   /** Oldest first, each different list of texts once. */
   let requests: Sent[] = [];
 
-  return ({ claudeModel, systemPrompt }) => {
+  return ({ claudeModel, systemPrompt, history }) => {
+    const hasToolSteps = history.some((item) => item.role === 'assistant' && item.toolCalls !== undefined);
     // The cache is per model, so the model is part of the first hash.
     const hashes = systemPrompt.map((text, index) => hash(index === 0 ? [claudeModel, text] : text));
     const sentAt = now();
@@ -48,9 +49,9 @@ export function createCacheSplitter(now: () => number = Date.now): (translated: 
     let same: Sent | undefined;
     for (const sent of requests) {
       const length = sharedLength(sent.hashes, hashes);
-      if (length === hashes.length && length === sent.hashes.length) same = sent;
-      // Nothing of it is in the cache any more.
-      if (sentAt - sent.sentAt > CACHE_MS) continue;
+      const cacheGone = sentAt - sent.sentAt > CACHE_MS;
+      if (length === hashes.length && length === sent.hashes.length && (!cacheGone || hasToolSteps)) same = sent;
+      if (cacheGone) continue;
       // All of this request is no split, and Forkline's own header alone is not worth one.
       if (length <= 1 || length === hashes.length) continue;
       shared.push(length);
@@ -66,7 +67,7 @@ export function createCacheSplitter(now: () => number = Date.now): (translated: 
       return length > cached && others * (size(length) - size(cached)) >= size(length);
     });
     // The same texts again go out exactly as before: all of them are in the cache that way. After the
-    // cache is gone too, because the thinking of earlier tool steps is signed for that split.
+    // cache is gone too in a chat with tool steps, because their thinking is signed for that split.
     const split = same ? same.split : Math.max(cached, ...longer) || undefined;
 
     requests = requests.filter((sent) => sent !== same);
