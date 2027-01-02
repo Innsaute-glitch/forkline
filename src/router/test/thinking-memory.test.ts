@@ -30,7 +30,7 @@ const THREE = [...TWO, call('c3'), result('c3')];
 
 /** A memory that has seen the steps of one chat, each with thinking. */
 function seen(now?: () => number, maxSize?: number) {
-  const recall = createThinkingMemory(now, maxSize);
+  const recall = createThinkingMemory({ now, maxSize });
   recall(req(START)).remember([think('1'), use('c1')], undefined);
   recall(req(ONE)).remember([think('2'), use('c2')], undefined);
   recall(req(TWO)).remember([think('3'), use('c3')], undefined);
@@ -93,10 +93,10 @@ describe('thinking memory', () => {
 
   it('drops older blocks when a newer one was made without them', () => {
     let time = 0;
-    const recall = createThinkingMemory(() => time);
+    const recall = createThinkingMemory({ now: () => time });
     recall(req(START)).remember([think('1'), use('c1')], undefined);
     // A reply made while 1 was not known: as after a restart.
-    const other = createThinkingMemory(() => time);
+    const other = createThinkingMemory({ now: () => time });
     other(req(ONE)).remember([think('2'), use('c2')], undefined);
     expect(signatures(other, req(TWO))).toEqual(['2']);
     other(req(START)).remember([think('1'), use('c1')], undefined);
@@ -148,10 +148,51 @@ describe('thinking memory', () => {
   });
 });
 
+describe('with allReplies', () => {
+  const plan: ReplyBlock[] = [think('plan'), { type: 'text', text: 'Here is the plan. Shall I start?\n' }];
+  const told = (content = 'Here is the plan. Shall I start?') => [...START, { role: 'assistant', content }, user('Go.')];
+  const planned = (allReplies = true, extra: Partial<ChatRequest> = {}) => {
+    const recall = createThinkingMemory({ allReplies });
+    recall(req(START, extra)).remember(plan, undefined);
+    return recall;
+  };
+
+  it('gives a plain reply its thinking back, and the steps after it theirs', () => {
+    const recall = planned();
+    expect(signatures(recall, req(told()))).toEqual(['plan']);
+    recall(req(told())).remember([think('1'), use('c1')], undefined);
+    expect(signatures(recall, req([...told(), call('c1'), result('c1')]))).toEqual(['plan', '1']);
+  });
+
+  it('is off by default, and in a chat without tools', () => {
+    expect(signatures(planned(false), req(told()))).toEqual([]);
+    const bare = { tools: undefined };
+    expect(signatures(planned(true, bare), req(told(), bare))).toEqual([]);
+  });
+
+  it('leaves it out after an edit of the reply or of what came before', () => {
+    expect(signatures(planned(), req(told('Here is another plan.')))).toEqual([]);
+    expect(signatures(planned(), req([user('Find that.'), ...told().slice(1)]))).toEqual([]);
+  });
+
+  it('tells regenerated replies to the same message apart', () => {
+    const recall = planned();
+    recall(req(START)).remember([think('second'), { type: 'text', text: 'Second plan.' }], undefined);
+    expect(signatures(recall, req(told()))).toEqual(['plan']);
+    expect(signatures(recall, req(told('Second plan.')))).toEqual(['second']);
+  });
+
+  it('remembers nothing for a reply with no text and no call', () => {
+    const recall = createThinkingMemory({ allReplies: true });
+    recall(req(START)).remember([think('1')], undefined);
+    expect(signatures(recall, req(told()))).toEqual([]);
+  });
+});
+
 describe('the router', () => {
   it('stores the blocks in front of the call, with the note after every earlier result', async () => {
     const router = createRouter(toolsConfig());
-    (await router.route(req(START))).onToolReply!([think('1'), { type: 'redacted_thinking', data: 'x' }, use('c1')]);
+    (await router.route(req(START))).onReply!([think('1'), { type: 'redacted_thinking', data: 'x' }, use('c1')]);
     const plan = await router.route(req(TWO));
     expect(plan.thinkingRestored).toBe(1);
     const entries = (await plan.sessionStore.load({ projectKey: '', sessionId: plan.sessionId }))!;
@@ -173,7 +214,7 @@ describe('the router', () => {
       await router.route(chat('other', START));
       const plan = await router.route(chat('note', START));
       expect(plan.cacheSplit).toBe(3);
-      plan.onToolReply!([think('1'), use('c1')]);
+      plan.onReply!([think('1'), use('c1')]);
       return router;
     }
 

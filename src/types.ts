@@ -157,8 +157,8 @@ export interface RoutePlan {
   firstChange?: string | null;
   /** How many earlier replies in the chat got their thinking back. */
   thinkingRestored?: number;
-  /** The runner hands over a complete reply that calls tools, before the client hears that it ended. */
-  onToolReply?: (blocks: ReplyBlock[]) => void;
+  /** The runner hands over each complete reply, before the client hears that it ended. */
+  onReply?: (blocks: ReplyBlock[]) => void;
 }
 
 export interface Router {

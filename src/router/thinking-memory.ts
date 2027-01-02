@@ -1,12 +1,13 @@
 // Puts the model's thinking back between tool steps. Clients do not return it in a form the API accepts,
 // so without this the model makes a plan, calls a tool, and sees only the call on the next step.
-// The thinking is kept in memory only, and only for replies that call tools. Each block is signed for
+// The thinking is kept in memory only, and only for replies that call tools, or with the start flag
+// `--keep-all-thinking` for every reply of a chat that has tools. Each block is signed for
 // exactly what stood before it, so it goes back only when that is unchanged: after an edit, a changed
 // system prompt or a note that moved, it is left out. If the API refuses a block all the same, Claude
 // Code sends the request once more without any thinking.
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { ChatItem, HistoryItem, ReplyBlock, ThinkingBlock, TranslatedRequest } from '../types.js';
+import type { ChatItem, HistoryItem, MessageContent, ReplyBlock, ThinkingBlock, TranslatedRequest } from '../types.js';
 import type { Split } from './cache-split.js';
 import { inRequestOrder } from './first-change.js';
 
@@ -26,23 +27,24 @@ interface Kept {
   usedAt: number;
 }
 
-type Step = ChatItem & { toolCalls: NonNullable<ChatItem['toolCalls']> };
-
 export interface Recalled {
   /** What to put in the assistant messages that get their thinking back. */
   thinking: ReadonlyMap<HistoryItem, ReplyBlock[]>;
   /** The split this thinking needs. Absent when there is none to put back. */
   split?: Split;
-  /** Call with the finished reply to this request, when it calls tools, and the split it was sent with. */
+  /** Call with the finished reply to this request, and the split it was sent with. */
   remember: (blocks: ReplyBlock[], split: number | undefined) => void;
 }
 
 const isThinking = (block: ReplyBlock): block is ThinkingBlock => block.type === 'thinking' || block.type === 'redacted_thinking';
-const isStep = (item: HistoryItem): item is Step => item.role === 'assistant' && item.toolCalls !== undefined && item.toolCalls.length > 0;
 const hash = (...parts: unknown[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('base64');
 
-/** A reply is known by its first tool call: the API gives every call an id of its own. */
-const idOf = (blocks: ReplyBlock[]): string | null => blocks.find((block) => block.type === 'tool_use')?.id ?? null;
+/** A reply is known by its first tool call, as the API gives every call an id of its own, or else by what it says and where. */
+const idOf = (call: string | undefined, text: string, before: string): string | null =>
+  call ?? (text.trim() === '' ? null : hash(before, text.trim()));
+
+const textOf = (content: MessageContent | ReplyBlock[]): string =>
+  typeof content === 'string' ? content : content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 
 /** The arguments as the model wrote them, or undefined when they are not JSON: a client may have repaired them. */
 function parsed(json: string): unknown {
@@ -54,18 +56,19 @@ function parsed(json: string): unknown {
 }
 
 /** The reply's blocks for this message, or null when the client sent something else than the model said. */
-function blocksFor(item: Step, blocks: ReplyBlock[]): ReplyBlock[] | null {
+function blocksFor(item: ChatItem, blocks: ReplyBlock[]): ReplyBlock[] | null {
   const calls = blocks.filter((block) => block.type === 'tool_use');
+  const sentCalls = item.toolCalls ?? [];
   const sameCalls =
-    calls.length === item.toolCalls.length &&
+    calls.length === sentCalls.length &&
     calls.every((call, index) => {
-      const { id, name, input } = item.toolCalls[index]!;
+      const { id, name, input } = sentCalls[index]!;
       return call.id === id && call.name === name && isDeepStrictEqual(parsed(call.json), input);
     });
   if (!sameCalls) return null;
 
-  const said = blocks.map((block) => (block.type === 'text' ? block.text : '')).join('');
-  const sent = typeof item.content === 'string' ? item.content : item.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+  const said = textOf(blocks);
+  const sent = textOf(item.content);
   // The API refuses a blank text block.
   if (said === sent) return blocks.filter((block) => block.type !== 'text' || block.text.trim() !== '');
   // Clients may trim a reply. That only matters to thinking that comes after the text.
@@ -74,11 +77,18 @@ function blocksFor(item: Step, blocks: ReplyBlock[]): ReplyBlock[] | null {
   return [...blocks.slice(0, first), ...(sent.trim() === '' ? [] : [{ type: 'text' as const, text: sent }]), ...calls];
 }
 
+export interface MemoryOptions {
+  now?: () => number;
+  maxSize?: number;
+  /** In a chat with tools, also keep the thinking of replies that call none. */
+  allReplies?: boolean;
+}
+
 /** `onlySplit`: the split is fixed, so only thinking made with that one can go back. */
-export function createThinkingMemory(
-  now: () => number = Date.now,
-  maxSize = MAX_SIZE,
-): (translated: TranslatedRequest, onlySplit?: Split) => Recalled {
+export function createThinkingMemory({ now = Date.now, maxSize = MAX_SIZE, allReplies = false }: MemoryOptions = {}): (
+  translated: TranslatedRequest,
+  onlySplit?: Split,
+) => Recalled {
   /** Least recently used first. */
   const replies = new Map<string, Kept>();
   let size = 0;
@@ -92,14 +102,15 @@ export function createThinkingMemory(
 
     // The effort is in the request's messages too.
     let before = hash(claudeModel, tools ?? [], systemPrompt, params.effort);
-    const usable: { id: string; item: Step; kept: Kept; blocks: ReplyBlock[] }[] = [];
+    const everyReply = allReplies && tools !== undefined && tools.length > 0;
+    const usable: { id: string; item: ChatItem; kept: Kept; blocks: ReplyBlock[] }[] = [];
     for (const item of inRequestOrder(history, livePrompt)) {
-      if (isStep(item)) {
-        const id = item.toolCalls[0]!.id;
-        const kept = replies.get(id);
+      if (item.role === 'assistant' && (item.toolCalls?.length || everyReply)) {
+        const id = idOf(item.toolCalls?.[0]?.id, textOf(item.content), before);
+        const kept = id === null ? undefined : replies.get(id);
         const fits = kept?.before === before && (!onlySplit || kept.split === onlySplit.at);
         const blocks = fits ? blocksFor(item, kept.blocks) : null;
-        if (kept && blocks) usable.push({ id, item, kept, blocks });
+        if (id !== null && kept && blocks) usable.push({ id, item, kept, blocks });
       }
       before = hash(before, item);
     }
@@ -118,7 +129,9 @@ export function createThinkingMemory(
       thinking: new Map(run.map(({ item, blocks }) => [item, blocks])),
       ...(run.length > 0 ? { split: { at: run[0]!.kept.split } } : {}),
       remember: (blocks, split) => {
-        const id = idOf(blocks);
+        const call = blocks.find((block) => block.type === 'tool_use')?.id;
+        if (call === undefined && !everyReply) return;
+        const id = idOf(call, textOf(blocks), before);
         if (id === null || !blocks.some(isThinking)) return;
         drop(id);
         const kept: Kept = { before, previous: run.at(-1)?.id ?? null, split, blocks, size: JSON.stringify(blocks).length, usedAt: now() };

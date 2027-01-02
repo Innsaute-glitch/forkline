@@ -84,7 +84,7 @@ type StreamEvent = Extract<SDKMessage, { type: 'stream_event' }>['event'];
 type StartedBlock = Extract<StreamEvent, { type: 'content_block_start' }>['content_block'];
 type Delta = Extract<StreamEvent, { type: 'content_block_delta' }>['delta'];
 
-/** A block as it opens, for `onToolReply`. Null for kinds that Forkline's requests never get. */
+/** A block as it opens, for `onReply`. Null for kinds that Forkline's requests never get. */
 function replyBlock(block: StartedBlock): ReplyBlock | null {
   if (block.type === 'thinking') return { type: 'thinking', thinking: block.thinking, signature: block.signature };
   if (block.type === 'redacted_thinking') return { type: 'redacted_thinking', data: block.data };
@@ -210,8 +210,8 @@ export async function* run(input: RunInput, queryFn: QueryFn = sdkQuery): AsyncG
           facts.lastStopReason = ev.delta.stop_reason ?? facts.lastStopReason;
         } else if (ev.type === 'message_stop') {
           if (facts.lastStopReason === null) facts.closedWithoutReason = true;
-          // Only a complete reply: a cut one has a call the client can't use.
-          if (facts.lastStopReason === 'tool_use') plan.onToolReply?.(reply.filter((block) => block !== undefined));
+          // Only a complete reply: a cut one has a call the client can't use, or goes on in the next message.
+          if (facts.lastStopReason === 'tool_use' || facts.lastStopReason === 'end_turn') plan.onReply?.(reply.filter((block) => block !== undefined));
         } else if (ev.type === 'content_block_delta' && started) {
           addDelta(reply[ev.index], ev.delta);
           if (ev.delta.type === 'thinking_delta') {

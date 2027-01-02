@@ -27,6 +27,7 @@ mkdirSync(config.paths.configDir, { recursive: true, mode: 0o700 });
 if (config.ownLabel) log.info({ entrypointLabel: OWN_ENTRYPOINT_LABEL }, 'own entrypoint label on');
 if (config.manualDynamicCache) log.info('cache split: at the client\'s marker only');
 if (config.shortHistoryCache) log.info('chat history is cached for 5 minutes');
+if (config.keepAllThinking) log.info('thinking is kept for every reply in chats with tools');
 
 const router = createRouter(config);
 const app = buildServer({ config, log, router, run });

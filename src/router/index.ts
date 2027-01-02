@@ -18,7 +18,7 @@ const PROJECT_KEY = '';
 export function createRouter(config: Config): Router {
   const findSplit = createCacheSplitter();
   const findChange = createChangeFinder();
-  const recall = createThinkingMemory();
+  const recall = createThinkingMemory({ allReplies: config.keepAllThinking });
   return {
     async route(translated: TranslatedRequest): Promise<RoutePlan> {
       const sessionId = randomUUID();
@@ -39,7 +39,7 @@ export function createRouter(config: Config): Router {
       const entries = buildEntries(translated.history, ctx, thinking);
       if (!plain) entries.push(buildLiveEntry(entries.at(-1)?.uuid ?? null, translated.livePrompt, ctx));
       await sessionStore.append({ projectKey: PROJECT_KEY, sessionId }, entries);
-      return { case: plain ? 'D' : 'E', sessionId, sessionStore, ...remembered, thinkingRestored: thinking.size, onToolReply: (blocks) => remember(blocks, cacheSplit) };
+      return { case: plain ? 'D' : 'E', sessionId, sessionStore, ...remembered, thinkingRestored: thinking.size, onReply: (blocks) => remember(blocks, cacheSplit) };
     },
   };
 }

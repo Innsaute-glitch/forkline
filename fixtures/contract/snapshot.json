@@ -57,6 +57,7 @@
   "constants.SDK_VERSION": "\"0.3.354\"",
   "constants.SHORT_HISTORY_TTL": "\"5m\"",
   "constants.SSE_DONE": "\"data: [DONE]\\n\\n\"",
+  "constants.START_FLAGS.keepAllThinking": "\"--keep-all-thinking\"",
   "constants.START_FLAGS.manualDynamicCache": "\"--manual-dynamic-cache\"",
   "constants.START_FLAGS.ownLabel": "\"--own-label\"",
   "constants.START_FLAGS.shortHistoryCache": "\"--short-history-cache\"",

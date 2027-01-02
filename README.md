@@ -26,7 +26,7 @@ client ──► HTTP server ──► translator ──► router ──► run
 3. **Runner.** Starts Claude Code with its own tools, skills, MCP servers and settings files turned off, in an empty folder, with a restricted environment. It checks that the model that answered is the one requested, and maps failures to clear errors.
 4. **Stream mapper.** Turns the output into OpenAI chunks, streams reasoning as `delta.reasoning_content`, and enforces `stop` strings.
 
-Forkline rebuilds every request and stores no chats. The one thing it remembers is a reply that calls tools, in memory only, so that the model's thinking can go back with the results: see [Tools](#tools). Prompt caching works on content, so a rebuild that sends the same bytes gets the same cache hits a stored session would. Measured on a 17k-token synthetic chat with Haiku 5.5:
+Forkline rebuilds every request and stores no chats. The one thing it remembers is a reply that calls tools (with `--keep-all-thinking`, any reply in a chat with tools), in memory only, so that the model's thinking can go back with the results: see [Tools](#tools). Prompt caching works on content, so a rebuild that sends the same bytes gets the same cache hits a stored session would. Measured on a 17k-token synthetic chat with Haiku 5.5:
 
 | Action | Prompt read from cache |
 |---|---|
@@ -89,6 +89,7 @@ Forkline passes the client's own tools to the model and returns the calls. The c
 - Works on models with `"clientTools": true` in the config. On others, tools are ignored and reported, as before. The example config turns it on for the models it was tested with: Opus 5.6, 5.5 and 5, Sonnet 5.6, 5.5 and 5, and Haiku 5.5. It also needs the default `outputLimit` and `firstMessage`.
 - Each step of an agent is one request. In a test with 66 tools, about 95% of each later step was read from cache.
 - The model keeps its thinking between steps. Clients can't send it back in a form the API accepts, so Forkline holds replies that call tools: the thinking, the text and the tool arguments, in memory only. They are removed at the first request after a day without use, or when Forkline stops.
+  - A plan made in a plain reply ("here is the plan, shall I start?") loses its thinking, because that reply calls no tool. Start with `--keep-all-thinking` to keep the thinking of every reply in chats where the client sends tools. It costs more input tokens. Chats without tools stay as they are.
   - The API ties thinking to everything before it. After an edit, or a change of system prompt, tools, model or effort, the thinking that came after that point is left out, and the chat goes on without it.
   - A note that your client moves to the end on every step counts as such a change, so no thinking is kept then. Leave the note where it was, or, if its text never changes, put it in the system prompt.
   - Thinking that is sent back counts as input tokens. The `thinkingRestored` field of each `request` log line says how many replies had theirs put back. If the API refuses it all the same, Claude Code sends the request again without it, and nothing in the log shows that.
@@ -192,6 +193,7 @@ Pass them after `--`; they can be combined. Forkline refuses to start on any arg
 | `--own-label` | Names Forkline as the client on each request. See below |
 | `--manual-dynamic-cache` | Splits the system prompt for caching at your own marker instead of automatically. See [Cache split](#cache-split) |
 | `--short-history-cache` | Keeps the chat in the cache for 5 minutes instead of an hour. See [Short history cache](#short-history-cache) |
+| `--keep-all-thinking` | In chats with tools, gives the model the thinking of all its replies back, not only of those that call a tool. See [Tools](#tools) |
 
 #### Own label
 
