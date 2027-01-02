@@ -7,10 +7,10 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ChatItem, HistoryItem, ReplyBlock, ThinkingBlock, TranslatedRequest } from '../types.js';
+import type { Split } from './cache-split.js';
 import { inRequestOrder } from './first-change.js';
 
-/** Since the last use. The cache split remembers as long: another split makes the thinking invalid. */
-export const KEEP_MS = 24 * 60 * 60 * 1000;
+const KEEP_MS = 24 * 60 * 60 * 1000;
 /** Characters of thinking, signatures included. The oldest go first. */
 const MAX_SIZE = 20_000_000;
 
@@ -19,6 +19,8 @@ interface Kept {
   before: string;
   /** Id of the reply whose thinking was the last one in that request, or null for none. */
   previous: string | null;
+  /** How that request's system prompt was split: the thinking is signed for its blocks. */
+  split: number | undefined;
   blocks: ReplyBlock[];
   size: number;
   usedAt: number;
@@ -29,8 +31,10 @@ type Step = ChatItem & { toolCalls: NonNullable<ChatItem['toolCalls']> };
 export interface Recalled {
   /** What to put in the assistant messages that get their thinking back. */
   thinking: ReadonlyMap<HistoryItem, ReplyBlock[]>;
-  /** Call with the finished reply to this request, when it calls tools. */
-  remember: (blocks: ReplyBlock[]) => void;
+  /** The split this thinking needs. Absent when there is none to put back. */
+  split?: Split;
+  /** Call with the finished reply to this request, when it calls tools, and the split it was sent with. */
+  remember: (blocks: ReplyBlock[], split: number | undefined) => void;
 }
 
 const isThinking = (block: ReplyBlock): block is ThinkingBlock => block.type === 'thinking' || block.type === 'redacted_thinking';
@@ -70,10 +74,11 @@ function blocksFor(item: Step, blocks: ReplyBlock[]): ReplyBlock[] | null {
   return [...blocks.slice(0, first), ...(sent.trim() === '' ? [] : [{ type: 'text' as const, text: sent }]), ...calls];
 }
 
+/** `onlySplit`: the split is fixed, so only thinking made with that one can go back. */
 export function createThinkingMemory(
   now: () => number = Date.now,
   maxSize = MAX_SIZE,
-): (translated: TranslatedRequest, cacheSplit: number | undefined) => Recalled {
+): (translated: TranslatedRequest, onlySplit?: Split) => Recalled {
   /** Least recently used first. */
   const replies = new Map<string, Kept>();
   let size = 0;
@@ -82,25 +87,26 @@ export function createThinkingMemory(
     replies.delete(id);
   };
 
-  return ({ claudeModel, tools, systemPrompt, history, livePrompt, params }, cacheSplit) => {
+  return ({ claudeModel, tools, systemPrompt, history, livePrompt, params }, onlySplit) => {
     for (const [id, kept] of replies) if (now() - kept.usedAt > KEEP_MS) drop(id);
 
-    // The split decides how many blocks the system prompt has. The effort is also in a message.
-    let before = hash(claudeModel, tools ?? [], systemPrompt, cacheSplit ?? null, params.effort);
+    // The effort is in the request's messages too.
+    let before = hash(claudeModel, tools ?? [], systemPrompt, params.effort);
     const usable: { id: string; item: Step; kept: Kept; blocks: ReplyBlock[] }[] = [];
     for (const item of inRequestOrder(history, livePrompt)) {
       if (isStep(item)) {
         const id = item.toolCalls[0]!.id;
         const kept = replies.get(id);
-        const blocks = kept?.before === before ? blocksFor(item, kept.blocks) : null;
+        const fits = kept?.before === before && (!onlySplit || kept.split === onlySplit.at);
+        const blocks = fits ? blocksFor(item, kept.blocks) : null;
         if (kept && blocks) usable.push({ id, item, kept, blocks });
       }
       before = hash(before, item);
     }
 
-    // The API wants an unbroken run: the oldest may be missing, but none in between.
+    // The API wants an unbroken run: the oldest may be missing, but none in between. The request has one split.
     let first = Math.max(usable.length - 1, 0);
-    while (first > 0 && usable[first]!.kept.previous === usable[first - 1]!.id) first--;
+    while (first > 0 && usable[first]!.kept.previous === usable[first - 1]!.id && usable[first]!.kept.split === usable[first - 1]!.kept.split) first--;
     const run = usable.slice(first);
     for (const { id, kept } of run) {
       kept.usedAt = now();
@@ -110,11 +116,12 @@ export function createThinkingMemory(
 
     return {
       thinking: new Map(run.map(({ item, blocks }) => [item, blocks])),
-      remember: (blocks) => {
+      ...(run.length > 0 ? { split: { at: run[0]!.kept.split } } : {}),
+      remember: (blocks, split) => {
         const id = idOf(blocks);
         if (id === null || !blocks.some(isThinking)) return;
         drop(id);
-        const kept: Kept = { before, previous: run.at(-1)?.id ?? null, blocks, size: JSON.stringify(blocks).length, usedAt: now() };
+        const kept: Kept = { before, previous: run.at(-1)?.id ?? null, split, blocks, size: JSON.stringify(blocks).length, usedAt: now() };
         replies.set(id, kept);
         size += kept.size;
         for (const oldest of replies.keys()) {

@@ -107,30 +107,6 @@ describe('the automatic cache split', () => {
     expect(split(request([RULES, 'note 2'], { claudeModel: 'other' }))).toBeUndefined();
   });
 
-  it('keeps the split for a day in a chat with tool steps, so that thinking signed for it still fits', () => {
-    let time = 0;
-    const split = createCacheSplitter(() => time);
-    const steps = { history: [{ role: 'assistant' as const, content: '', toolCalls: [{ id: 'a', name: 'read', input: {} }] }] };
-    split(request([RULES, 'note 1']));
-    expect(split(request([RULES, 'note 2']))).toBe(2);
-    time += 3 * HOUR;
-    expect(split(request([RULES, 'note 2'], steps))).toBe(2);
-    time += 23 * HOUR;
-    expect(split(request([RULES, 'note 2'], steps))).toBe(2);
-    time += 25 * HOUR;
-    expect(split(request([RULES, 'note 2'], steps))).toBeUndefined();
-  });
-
-  it('picks a new split after an hour in a chat without tool steps', () => {
-    let time = 0;
-    const split = createCacheSplitter(() => time);
-    expect(split(request([RULES, 'note 1']))).toBeUndefined();
-    time += 2 * HOUR;
-    split(request([RULES, 'note 2']));
-    split(request([RULES, 'note 3']));
-    expect(split(request([RULES, 'note 1']))).toBe(2);
-  });
-
   it('forgets what was sent over an hour ago', () => {
     let now = 0;
     const split = createCacheSplitter(() => now);
