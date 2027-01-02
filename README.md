@@ -154,6 +154,10 @@ curl http://127.0.0.1:8800/v1/chat/completions \
 
 Then point your client at `http://127.0.0.1:8800/v1` with the same key.
 
+### Stopping the server
+
+`Ctrl+C` in a terminal also reaches Claude Code, so a running reply ends at once. The systemd service in `deploy/` signals only the server: a running reply gets 10 s to finish before it is cut off, and stopping takes about 15 s at the most.
+
 ## Configuration
 
 Set `FORKLINE_CONFIG` to the path of a JSON file. `config/forkline.example.json` shows every field in use except `systemHeader`, which is optional.

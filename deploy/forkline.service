@@ -30,10 +30,11 @@ EnvironmentFile=/etc/forkline/forkline.env
 ExecStart=/opt/forkline-node/bin/node /srv/forkline/app/dist/main.js
 Restart=on-failure
 RestartSec=5
-# The server waits 10 s for running requests on SIGTERM, then aborts the rest.
+# On SIGTERM the server gives running replies 10 s, then aborts them: about 15 s at the most.
 TimeoutStopSec=30
-# Stopping kills the whole control group, so no claude process outlives the service.
-KillMode=control-group
+# SIGTERM goes to the server only, so that a running reply can finish. Once the server is gone, also
+# by a crash, systemd kills what is left, so no claude process outlives the service.
+KillMode=mixed
 SyslogIdentifier=forkline
 
 # --- Hardening -------------------------------------------------------------------------------
